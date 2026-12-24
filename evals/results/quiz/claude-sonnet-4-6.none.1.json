@@ -29,5 +29,6 @@
   "abort": false,
   "rec_limit": false
  },
- "cost": 0.087399
+ "cost": 0.087399,
+ "skill_sha": null
 }

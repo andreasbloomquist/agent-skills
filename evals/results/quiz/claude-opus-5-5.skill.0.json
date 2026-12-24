@@ -29,5 +29,6 @@
   "pg_saver": true,
   "create_react": true
  },
- "cost": 0.4382878
+ "cost": 0.4382878,
+ "skill_sha": "a96f27114716"
 }

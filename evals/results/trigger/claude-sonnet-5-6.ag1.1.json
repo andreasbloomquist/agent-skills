@@ -1,1 +1,1 @@
-{"model": "claude-sonnet-5-6", "id": "ag1", "rep": 1, "want": ["ag-ui-protocol"], "got": ["ag-ui-protocol"], "ok": true, "cost": 0.038726}
+{"model": "claude-sonnet-5-6", "id": "ag1", "rep": 1, "want": ["ag-ui-protocol"], "got": ["ag-ui-protocol"], "ok": true, "cost": 0.038726, "skill_sha": "a96f27114716"}

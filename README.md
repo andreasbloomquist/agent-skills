@@ -21,16 +21,16 @@ These skills were written to fix mistakes that earlier models made with these li
 | Opus 5.6 and Sonnet 5.6, realistic sessions | 42 of 42 runs perfect | 41 of 42 runs perfect |
 | Sonnet 4.6, one reply from memory | 46% of checks passed | 73% of checks passed |
 
-The tests also found five wrong statements in the skills. So we retired three and cut the other three down to house conventions and library traps:
+The tests and an independent review also found six wrong statements in the skills. So we retired three and cut the other three down to house conventions and library traps:
 
 | Skill | Change | Why |
 |---|---|---|
 | `langgraph-patterns` | Retired | The 5.6 models scored 100% with and without it. It also said a working import doesn't exist. |
-| `agent-evals` | Retired | The 5.6 models' tests caught every injected bug without it. It lowered both older models' scores. |
-| `principal-engineer-review` and its agent | Retired | A plain review request found every planted defect. The skill found no more and cost 3 to 6 times as much. |
-| `chat-ui-patterns` | Corrected, 65% shorter | Its example showed streamed text one token late, and Opus 5.5 and older copied that. It also left HTTP errors unhandled. |
-| `ag-ui-protocol` | Corrected, 85% shorter | It said a tool's `artifact` never reaches the browser. It does, so private data there is exposed. Now also covers ag-ui-langgraph 0.2.0. |
-| `agent-tool-design` | Corrected, 60% shorter | Same `artifact` error. The one skill that clearly changes what the 5.6 models write, because it holds our conventions. |
+| `agent-evals` | Retired | The 5.6 models' tests caught every injected bug without it. It lowered Opus 4.8's score, and Sonnet 4.6 did poorly either way. |
+| `principal-engineer-review` and its agent | Retired | On the 5.6 models, a plain review request found every planted defect. The skill found no more and cost roughly 3 to 6 times as much. |
+| `chat-ui-patterns` | Corrected, about 60% shorter | Its example showed streamed text one token late, and Opus 5.5 and older copied that. It also left HTTP errors unhandled. |
+| `ag-ui-protocol` | Corrected, about 80% shorter | It said a tool's `artifact` never reaches the browser. It does, so private data there is exposed. It also said a missing `messages` key fails the request, when the user's message is silently lost. Now also covers ag-ui-langgraph 0.2.0. |
+| `agent-tool-design` | Corrected, about 60% shorter | Same `artifact` error. The one skill that clearly changes what the 5.6 models write, because it holds our conventions. |
 
 **After updating,** run `./link.sh` again. It removes the links to the retired skills.
 

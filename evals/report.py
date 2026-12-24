@@ -32,9 +32,16 @@ out["trigger"] = {m: {"should_fire": f"{sum(r['ok'] for r in tr if r['model']==m
 out["claims"] = {p.stem: {"n": len(x := json.loads(p.read_text())), "fail": [f"{r['skill']}: {r['claim']} | {r['detail']}" for r in x if r["status"] != "PASS"]} for p in sorted(R.glob("claims/*.json"))}
 out["open_skill_loaded"] = {m: f"{sum(r['skill'] in r['skills_loaded'] for r in rs)}/{len(rs)}" for m in M if (rs := [r for r in runs if r["mode"] == "open" and r["cond"] == "skill" and r["model"] == m])}
 out["integrity"] = {"peeked": sum(r.get("peeked", False) for r in runs), "grader_errors": sum("grader_ran" in r["checks"] for r in runs), "fallback_models": sorted({x for r in runs for x in r["models_used"]}), "n_runs": len(runs), "cost_total": round(sum(r["cost"] + r.get("judge_cost", 0) for r in runs) + sum(r["cost"] for r in q) + sum(r["cost"] for r in tr), 2)}
+out["mixed_models"] = {f"{r['task']} {r['model']} {r['cond']} #{r['rep']}": r["models_used"] for r in runs if r["models_used"] != [r["model"]]}   # subagents on other models: not a clean comparison
+fin = [json.loads(p.read_text()) for p in R.glob("final/*/*/*/*/*.json")]
+out["final"] = {t: {m: cell([r for r in fin if r["task"] == t and r["model"] == m]) for m in M[:2]} for t in sorted({r["task"] for r in fin})}
+ft = [json.loads(p.read_text()) for p in R.glob("final-trigger/*.json")]
+out["final_trigger"] = f"{sum(r['ok'] for r in ft)}/{len(ft)}"
+H = ("house_result_under_4k", "house_panel_told_of_error", "house_when_and_when_not")
+out["house_open"] = {k: {h[6:]: f"{sum(r['checks'][h] for r in rs)}/{len(rs)}" for h in H} for k, rs in {"none": [r for r in runs if r["mode"] == "open" and r["task"] == "tool-design" and r["cond"] == "none" and r["model"] in M[:2]], "skill": [r for r in runs if r["mode"] == "open" and r["task"] == "tool-design" and r["cond"] == "skill" and r["model"] in M[:2]], "final": [r for r in fin if r["task"] == "tool-design"]}.items()}
 (R / "summary.json").write_text(json.dumps(out, indent=1))
 f = lambda x: "-" if not x else f"{x['score']*100:5.1f}% ({x['perfect']}/{x['n']}) ${x['cost']:.2f} {x['secs']:.0f}s"
 for mode, ts in out["runs"].items():
     for t, ms in ts.items():
         for m, c in ms.items(): print(f"{mode:6} {t:34} {m[7:]:11} none {f(c.get('none')):32} skill {f(c.get('skill')):32}", f"house {c['none']['house']}->{c['skill']['house']}" if c.get("none") and c.get("skill") and c["none"]["house"] is not None else "", {k: {a: b for a, b in v["fails"].items() if not a.startswith("house")} for k, v in c.items() if v["score"] < 1} or "")
-for k in ("by_model", "quiz", "quiz_by_skill", "trigger", "open_skill_loaded", "integrity"): print(k, json.dumps(out[k], indent=None if k != "by_model" else 1))
+for k in ("by_model", "quiz", "quiz_by_skill", "trigger", "open_skill_loaded", "final", "final_trigger", "house_open", "integrity"): print(k, json.dumps(out[k], indent=None if k != "by_model" else 1))

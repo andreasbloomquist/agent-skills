@@ -29,5 +29,6 @@
   "memorysaver": true,
   "dispatch": true
  },
- "cost": 0.193665
+ "cost": 0.193665,
+ "skill_sha": null
 }

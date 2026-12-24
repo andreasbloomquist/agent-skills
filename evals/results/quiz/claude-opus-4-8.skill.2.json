@@ -29,5 +29,6 @@
   "jump_silent": true,
   "memorysaver": false
  },
- "cost": 0.45097
+ "cost": 0.45097,
+ "skill_sha": "a96f27114716"
 }

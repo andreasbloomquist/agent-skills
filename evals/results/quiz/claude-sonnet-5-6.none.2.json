@@ -29,5 +29,6 @@
   "buffer": true,
   "goto_wrap": true
  },
- "cost": 0.04007
+ "cost": 0.04007,
+ "skill_sha": null
 }

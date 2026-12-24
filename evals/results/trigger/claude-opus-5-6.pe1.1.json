@@ -1,1 +1,1 @@
-{"model": "claude-opus-5-6", "id": "pe1", "rep": 1, "want": ["principal-engineer-review"], "got": ["principal-engineer-review"], "ok": true, "cost": 0.07196659999999999}
+{"model": "claude-opus-5-6", "id": "pe1", "rep": 1, "want": ["principal-engineer-review"], "got": ["principal-engineer-review"], "ok": true, "cost": 0.07196659999999999, "skill_sha": "a96f27114716"}

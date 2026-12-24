@@ -1,1 +1,1 @@
-{"model": "claude-sonnet-5-6", "id": "ch1", "rep": 0, "want": ["chat-ui-patterns"], "got": ["chat-ui-patterns"], "ok": true, "cost": 0.0451606}
+{"model": "claude-sonnet-5-6", "id": "ch1", "rep": 0, "want": ["chat-ui-patterns"], "got": ["chat-ui-patterns"], "ok": true, "cost": 0.0451606, "skill_sha": "a96f27114716"}

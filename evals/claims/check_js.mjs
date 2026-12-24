@@ -5,17 +5,18 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 const dir = path.resolve(process.argv[2]);
 const require = createRequire(path.join(dir, "x.js"));
-const { HttpAgent, EventType } = require("@ag-ui/client");
+const { HttpAgent } = require("@ag-ui/client");
 const ver = JSON.parse(readFileSync(path.join(dir, "node_modules/@ag-ui/client/package.json"))).version;
 const enc = new TextEncoder();
 const S = { type: "RUN_STARTED", threadId: "t", runId: "r" }, F = { type: "RUN_FINISHED", threadId: "t", runId: "r" };
 const START = { type: "TEXT_MESSAGE_START", messageId: "a1", role: "assistant" };
 const C = d => ({ type: "TEXT_MESSAGE_CONTENT", messageId: "a1", delta: d }), END = { type: "TEXT_MESSAGE_END", messageId: "a1" };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-function mk(events, { hang = false, status = 200 } = {}) {
+function mk(events, { hang = false, status = 200, noResponse = false } = {}) {
   const bodies = [];
   const fetch = async (_u, init) => {
     bodies.push(JSON.parse(init.body));
+    if (noResponse) return new Promise((_, rej) => init.signal?.addEventListener("abort", () => rej(new DOMException("Aborted", "AbortError"))));
     if (status !== 200) return new Response("nope", { status });
     return new Response(new ReadableStream({
       async start(c) {
@@ -41,6 +42,18 @@ claim(UI, "abortRun(): onRunErrorEvent fires with code 'abort'", async () => {
 claim(UI, "abortRun(): runAgent() resolves, does not reject", async () => {
   const { agent } = mk([S, START, C("par")], { hang: true });
   const p = agent.runAgent(); await sleep(120); agent.abortRun(); const o = await settle(p); return [o === "resolved", o]; });
+claim(UI, "abortRun() before the server answers: onRunFailed with AbortError, no onRunErrorEvent, runAgent resolves", async () => {
+  const { agent } = mk([], { noResponse: true }); const seen = [];
+  agent.subscribe({ onRunErrorEvent: ({ event }) => { seen.push("error:" + event.code); }, onRunFailed: ({ error }) => { seen.push("failed:" + error?.name); } });
+  const p = agent.runAgent(); await sleep(120); agent.abortRun(); const o = await settle(p); return [seen.join() === "failed:AbortError" && o === "resolved", `${seen} | ${o}`]; });
+claim(UI, "stream closes early: only onRunFinalized fires", async () => {
+  const { agent } = mk([S, START, C("a")]); const seen = [];
+  agent.subscribe({ onRunErrorEvent: () => { seen.push("error"); }, onRunFailed: () => { seen.push("failed"); }, onRunFinishedEvent: () => { seen.push("finished"); }, onRunFinalized: () => { seen.push("finalized"); } });
+  await settle(agent.runAgent()); return [seen.join() === "finalized", String(seen)]; });
+claim(UI, "onTextMessageEndEvent has the full text; onMessagesChanged is up to date on every delta", async () => {
+  const { agent } = mk([S, START, C("a"), C("b"), END, F]); let end; const mc = [];
+  agent.subscribe({ onTextMessageEndEvent: ({ textMessageBuffer }) => { end = textMessageBuffer; }, onMessagesChanged: ({ messages }) => { mc.push(messages.at(-1).content); } });
+  await settle(agent.runAgent()); return [end === "ab" && mc.includes("a") && mc.includes("ab"), `${end} ${JSON.stringify(mc)}`]; });
 claim(UI, "partial assistant message stays in agent.messages and is re-sent next run", async () => {
   const { agent, bodies } = mk([S, START, C("par")], { hang: true });
   const p = agent.runAgent(); await sleep(120); agent.abortRun(); await settle(p);
@@ -73,7 +86,6 @@ claim(AG, "client re-sends entire history each run", async () => {
 claim(AG, "CUSTOM payload arrives via onCustomEvent as event.value", async () => {
   const { agent } = mk([S, { type: "CUSTOM", name: "panel_state", value: { rows: [1] } }, F]); let v;
   agent.subscribe({ onCustomEvent: ({ event }) => { v = event.value; } }); await settle(agent.runAgent()); return [v?.rows?.[0] === 1, JSON.stringify(v)]; });
-claim(AG, "client EventType has 31 members", async () => [Object.keys(EventType).length === 31, String(Object.keys(EventType).length)]);
 
 process.on("unhandledRejection", () => {});
 const err = console.error; console.error = () => {}; console.warn = () => {};

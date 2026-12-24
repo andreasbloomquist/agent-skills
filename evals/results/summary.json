@@ -1057,8 +1057,8 @@
     "claude-opus-5-6": {
      "none": {
       "n": 3,
-      "score": 0.9524,
-      "perfect": 1,
+      "score": 0.9762,
+      "perfect": 2,
       "house": 0.222,
       "cost": 0.1385,
       "secs": 51.4,
@@ -1067,7 +1067,6 @@
        "house_result_under_4k": 3,
        "house_panel_told_of_error": 3,
        "retryable_signalled": 1,
-       "injection_not_raw": 1,
        "house_when_and_when_not": 1
       }
      },
@@ -1095,8 +1094,8 @@
     "claude-sonnet-5-6": {
      "none": {
       "n": 3,
-      "score": 0.9762,
-      "perfect": 2,
+      "score": 1.0,
+      "perfect": 3,
       "house": 0.111,
       "cost": 0.0647,
       "secs": 38.5,
@@ -1104,8 +1103,7 @@
       "fails": {
        "house_result_under_4k": 2,
        "house_panel_told_of_error": 3,
-       "house_when_and_when_not": 3,
-       "injection_not_raw": 1
+       "house_when_and_when_not": 3
       }
      },
      "skill": {
@@ -2013,8 +2011,8 @@
    "claude-opus-5-6": {
     "none": {
      "n": 21,
-     "score": 0.9932,
-     "perfect": 19,
+     "score": 0.9966,
+     "perfect": 20,
      "house": 0.222,
      "cost": 0.2042,
      "secs": 78.4,
@@ -2033,8 +2031,8 @@
    "claude-sonnet-5-6": {
     "none": {
      "n": 21,
-     "score": 0.9966,
-     "perfect": 20,
+     "score": 1.0,
+     "perfect": 21,
      "house": 0.111,
      "cost": 0.0746,
      "secs": 44.3,
@@ -2414,5 +2412,183 @@
   ],
   "n_runs": 432,
   "cost_total": 163.76
+ },
+ "mixed_models": {
+  "pe-review:chore/tidy claude-opus-5-5 skill #1": [
+   "claude-opus-5-5",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review:chore/tidy claude-opus-5-5 skill #0": [
+   "claude-opus-5-5",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review:chore/tidy claude-sonnet-5-6 skill #1": [
+   "claude-opus-5-6",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review:chore/tidy claude-sonnet-5-6 skill #0": [
+   "claude-opus-5-6",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review:chore/tidy claude-opus-5-6 skill #0": [
+   "claude-opus-5-6",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review:feature/transfers claude-sonnet-5-6 skill #0": [
+   "claude-opus-5-6",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review:feature/transfers claude-opus-5-6 skill #0": [
+   "claude-opus-5-6",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review-hard:feature/payments-v2 claude-opus-5-5 skill #1": [
+   "claude-opus-5-5",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review-hard:feature/payments-v2 claude-opus-5-5 skill #0": [
+   "claude-opus-5-5",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review-hard:feature/payments-v2 claude-opus-4-8 skill #1": [
+   "claude-opus-4-8",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review-hard:feature/payments-v2 claude-opus-4-8 skill #0": [
+   "claude-opus-4-8",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review-hard:feature/payments-v2 claude-sonnet-5-6 skill #1": [
+   "claude-opus-5-6",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review-hard:feature/payments-v2 claude-sonnet-5-6 skill #0": [
+   "claude-opus-5-6",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review-hard:feature/payments-v2 claude-opus-5-6 skill #1": [
+   "claude-opus-5-6",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review-hard:feature/payments-v2 claude-opus-5-6 skill #0": [
+   "claude-opus-5-6",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review-hard:feature/payments-v2 claude-sonnet-4-6 skill #1": [
+   "claude-opus-5-6",
+   "claude-sonnet-4-6"
+  ],
+  "pe-review-hard:feature/payments-v2 claude-sonnet-4-6 skill #0": [
+   "claude-opus-5-6",
+   "claude-sonnet-4-6"
+  ]
+ },
+ "final": {
+  "agui-server": {
+   "claude-opus-5-6": {
+    "n": 3,
+    "score": 1.0,
+    "perfect": 3,
+    "house": null,
+    "cost": 0.9,
+    "secs": 124.4,
+    "turns": 16.3,
+    "fails": {}
+   },
+   "claude-sonnet-5-6": {
+    "n": 3,
+    "score": 1.0,
+    "perfect": 3,
+    "house": null,
+    "cost": 0.4511,
+    "secs": 111.0,
+    "turns": 18,
+    "fails": {}
+   }
+  },
+  "chat-component": {
+   "claude-opus-5-6": {
+    "n": 3,
+    "score": 1.0,
+    "perfect": 3,
+    "house": null,
+    "cost": 1.0615,
+    "secs": 188.6,
+    "turns": 14,
+    "fails": {}
+   },
+   "claude-sonnet-5-6": {
+    "n": 3,
+    "score": 1.0,
+    "perfect": 3,
+    "house": null,
+    "cost": 0.3527,
+    "secs": 106.7,
+    "turns": 11,
+    "fails": {}
+   }
+  },
+  "chat-store": {
+   "claude-opus-5-6": {
+    "n": 3,
+    "score": 1.0,
+    "perfect": 3,
+    "house": null,
+    "cost": 1.0352,
+    "secs": 167.9,
+    "turns": 17,
+    "fails": {}
+   },
+   "claude-sonnet-5-6": {
+    "n": 3,
+    "score": 1.0,
+    "perfect": 3,
+    "house": null,
+    "cost": 0.4351,
+    "secs": 129.3,
+    "turns": 16.7,
+    "fails": {}
+   }
+  },
+  "tool-design": {
+   "claude-opus-5-6": {
+    "n": 3,
+    "score": 1.0,
+    "perfect": 3,
+    "house": 1.0,
+    "cost": 0.5195,
+    "secs": 115.2,
+    "turns": 10.3,
+    "fails": {}
+   },
+   "claude-sonnet-5-6": {
+    "n": 3,
+    "score": 1.0,
+    "perfect": 3,
+    "house": 1.0,
+    "cost": 0.2627,
+    "secs": 91.4,
+    "turns": 11,
+    "fails": {}
+   }
+  }
+ },
+ "final_trigger": "48/48",
+ "house_open": {
+  "none": {
+   "result_under_4k": "0/6",
+   "panel_told_of_error": "0/6",
+   "when_and_when_not": "2/6"
+  },
+  "skill": {
+   "result_under_4k": "1/6",
+   "panel_told_of_error": "6/6",
+   "when_and_when_not": "6/6"
+  },
+  "final": {
+   "result_under_4k": "6/6",
+   "panel_told_of_error": "6/6",
+   "when_and_when_not": "6/6"
+  }
  }
 }

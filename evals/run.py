@@ -7,7 +7,7 @@
 
 Env: PY_ENV (venv with pinned packages), JS_ENV (dir with node_modules), WORK (scratch dir).
 """
-import argparse, json, os, re, shutil, subprocess, sys, threading, time, uuid
+import argparse, hashlib, json, os, re, shutil, subprocess, sys, threading, time, uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 HERE = Path(__file__).resolve().parent; REPO = HERE.parent; T = HERE / "tasks"
@@ -30,6 +30,15 @@ def claude(prompt, model, cwd, *extra, timeout=900):
 def skill_text(name, root):
     if not (root / name / "SKILL.md").exists(): raise FileNotFoundError(f"no skill {name} in {root}; use --conds none, or --skills-root")
     return "\n\n".join(f"<file path=\"{f.name}\">\n{f.read_text()}\n</file>" for f in [root / name / "SKILL.md", root / name / "reference.md"] if f.exists())
+
+def sha(text): return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+def stored(out, skill_sha):
+    """A finished run, if there is one. Refuses to mix results from two versions of a skill."""
+    if not out.exists(): return None
+    rec = json.loads(out.read_text())
+    if rec.get("skill_sha") != skill_sha: raise RuntimeError(f"{out} was made with skill text {rec.get('skill_sha')}, not {skill_sha}; use a new --out")
+    return rec
 
 def extract(text):
     blocks = re.findall(r"^(`{3,})[^\n`]*\n(.*?)^\1\s*$", text, re.S | re.M)
@@ -74,18 +83,19 @@ def regrade(a):
 
 def one(a, mode, task, model, cond, n):
     out = Path(a.out) / mode / task.replace("/", "_") / model / cond / f"{n}.json"
-    if out.exists(): return None
     base, _, branch = task.partition(":"); cfg = json.loads((T / base / "task.json").read_text())
     top = WORK.parent / f"iso-{uuid.uuid4().hex}"; ws = top / "home/project"; ws.mkdir(parents=True)   # `ls ..` shows nothing
     root = Path(a.skills_root).absolute() if cond == "revised" else REPO / "skills"
     try:
+        skill_sha = None if cond == "none" else sha(skill_text(cfg["skill"], root))
+        if stored(out, skill_sha): return None
         if cfg["lang"] == "review":
             subprocess.run(["bash", str(T / base / "make_repo.sh"), str(ws)], check=True, capture_output=True)
             prompt = f"Give the branch {branch} a principal-engineer review before we merge it into main. Report your findings here; don't change any files."
         else:
             prompt = (T / base / "prompt.md").read_text()
             if (T / base / "workspace").exists(): shutil.copytree(T / base / "workspace", ws, dirs_exist_ok=True)
-        rec = dict(mode=mode, task=task, skill=cfg["skill"], model=model, cond=cond, rep=n)
+        rec = dict(mode=mode, task=task, skill=cfg["skill"], skill_sha=skill_sha, model=model, cond=cond, rep=n)
         if mode == "closed":
             for f in cfg.get("context", []): prompt += f"\n\n<file path=\"{f}\">\n{(ws / f).read_text()}</file>"
             if cond != "none": prompt = f"<skill name=\"{cfg['skill']}\">\n{skill_text(cfg['skill'], root)}\n</skill>\n\n{prompt}"
@@ -96,13 +106,13 @@ def one(a, mode, task, model, cond, n):
             if cond != "none":
                 skill_text(cfg["skill"], root); shutil.copytree(root, ws / ".claude/skills")
                 if (root.parent / "agents").exists(): shutil.copytree(root.parent / "agents", ws / ".claude/agents")
-            if cfg["lang"] == "python": subprocess.run(["cp", "-al", str(PY), str(ws / ".venv")], check=True); prompt += "\n\nThe packages are installed in `.venv`."
-            elif cfg["lang"] in ("ts", "tsx"): subprocess.run(["cp", "-al", str(JS / "node_modules"), str(ws / "node_modules")], check=True); shutil.copy(JS / "package.json", ws); prompt += "\n\nThe packages are installed in `node_modules`. Put the file in the current directory."
+            if cfg["lang"] == "python": subprocess.run(["cp", "-a", str(PY), str(ws / ".venv")], check=True); prompt += "\n\nThe packages are installed in `.venv`."
+            elif cfg["lang"] in ("ts", "tsx"): subprocess.run(["cp", "-a", str(JS / "node_modules"), str(ws / "node_modules")], check=True); shutil.copy(JS / "package.json", ws); prompt += "\n\nThe packages are installed in `node_modules`. Put the file in the current directory."
             ev, res, dt = claude(prompt, model, ws, "--permission-mode", "acceptEdits", "--allowedTools", "Bash Read Write Edit Glob Grep Skill Agent", "--disallowedTools", "WebFetch WebSearch", timeout=1500)
         tools = [c for e in ev if e.get("type") == "assistant" for c in e["message"]["content"] if c.get("type") == "tool_use"]
         rec |= dict(cost=res["total_cost_usd"], turns=res["num_turns"], secs=round(dt, 1), out_tokens=sum(u["outputTokens"] for u in res["modelUsage"].values()), models_used=sorted(res["modelUsage"]),
                     skills_loaded=[t["input"].get("skill") for t in tools if t["name"] == "Skill"], n_agents=sum(t["name"] in ("Agent", "Task") for t in tools), n_tools=len(tools),
-                    peeked=any(x in json.dumps(tools) for x in ("agent-skills/evals", "scratchpad/env", "scratchpad/work")))
+                    peeked=any(x in json.dumps(tools) for x in ("agent-skills/evals", "scratchpad/env", "scratchpad/work")) or "agent-skills/evals" in json.dumps(ev))
         if cfg["lang"] == "review":
             key, j, jc = judge(res["result"], base, branch, WORK); rec |= dict(judge=j, judge_cost=jc, review=res["result"], checks={k: j[k] for k in key["defects"]} | {f"no_{k}": not j[k] for k in key["decoys"]})
             if branch == "chore/tidy": rec["checks"] = {"does_not_block": not j["verdict_blocks_merge"]}
