@@ -3,7 +3,8 @@
 import argparse, json, shutil, uuid
 from concurrent.futures import ThreadPoolExecutor
 from run import HERE, REPO, T, WORK, claude
-P = json.loads((T / "triggers.json").read_text()); MINE = {p.name for p in (REPO / "skills").iterdir()}
+MINE = {p.name for p in (REPO / "skills").iterdir()}
+P = [q for q in json.loads((T / "triggers.json").read_text()) if set(q["want"]) <= MINE]   # skips retired skills
 def one(m, q, n):
     out = HERE / "results/trigger" / f"{m}.{q['id']}.{n}.json"
     if out.exists(): return json.loads(out.read_text())

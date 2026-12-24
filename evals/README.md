@@ -4,12 +4,11 @@ Do the skills in this repo still help? These evals measure that by running each 
 
 | Part | Question | Cost |
 |---|---|---|
-| `claims/` | Is what the skills say true? Runs 47 of their statements against real packages. | free |
+| `claims/` | Is what the skills say true? Runs their checkable statements against real packages. | free |
 | `quiz.py` | Does the model already know it? What does it believe after reading the skill? | about $7 |
 | `run.py closed` | One reply, no tools, skill text in the prompt. What does the text add to recall? | $0.05 to $0.40 a run |
 | `run.py open` | A normal Claude Code session with the packages installed. The model chooses whether to load a skill. | $0.10 to $2 a run |
 | `trigger.py` | Do the descriptions fire when they should, and only then? | about $3 |
-| `proposed/` | Shorter, corrected drafts of three skills, tested as the `revised` arm. | |
 
 ## Setup
 
@@ -44,6 +43,18 @@ python3 report.py
 ```
 
 Finished runs are kept in `results/runs` and skipped next time; delete a file to repeat it. To test a changed skill, use `--conds revised --skills-root <dir>`. `run.py regrade` applies a changed grader to stored submissions without calling a model.
+
+## What the first run found
+
+December 2026, on the skills as they were at `f81f30b`; the numbers are in `results/`. The 5.6 models gained no accuracy from the skills, so three were retired and three were cut to conventions. In `results/`, `skill` is the old text and `revised` is the text now in `skills/`. Five statements in the old skills were wrong:
+
+- `textMessageBuffer` does not include the current delta.
+- `runAgent()` rejects on an HTTP error.
+- `ToolMessage.artifact` does reach the browser.
+- `MemorySaver` exists, as an alias of `InMemorySaver`.
+- `create_agent` sets the recursion limit to 9,999, not 25.
+
+To rerun a retired skill, check out `f81f30b` elsewhere and pass its `skills` directory as `--skills-root` with `--conds revised`. Tasks for retired skills still run with `--conds none`, which is useful for new models.
 
 ## When to rerun
 

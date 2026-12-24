@@ -10,7 +10,7 @@ def one(model, cond, n):
     out = HERE / "results/quiz" / f"{model}.{cond}.{n}.json"
     if out.exists(): return json.loads(out.read_text())
     ans, cost, rng = {}, 0, random.Random(n)
-    groups = [Q] if cond == "none" else [[q for q in Q if q["skill"] == s] for s in sorted({q["skill"] for q in Q})]
+    groups = [Q] if cond == "none" else [[q for q in Q if q["skill"] == s] for s in sorted({q["skill"] for q in Q}) if (REPO / "skills" / s).exists()]
     for qs in groups:
         qs = rng.sample(qs, len(qs)); order = {q["id"]: rng.sample(range(len(q["opts"])), len(q["opts"])) for q in qs}
         body = "\n\n".join(f"[{q['id']}] {q['q']}\n" + "\n".join(f"  {chr(65+i)}. {q['opts'][o]}" for i, o in enumerate(order[q["id"]])) for q in qs)

@@ -28,7 +28,15 @@ for d in "$REPO"/skills/*/; do
 done
 
 for f in "$REPO"/agents/*.md; do
+  [ -e "$f" ] || continue
   link "$f" "$CLAUDE_AGENTS/$(basename "$f")"
+done
+
+# Remove links to skills and agents that this repo no longer has.
+for l in "$CLAUDE_SKILLS"/* "$CODEX_SKILLS"/* "$CLAUDE_AGENTS"/*; do
+  if [ -L "$l" ] && [ ! -e "$l" ] && [[ "$(readlink "$l")" == "$REPO"/* ]]; then
+    rm "$l"; echo "removed   $l (no longer in this repo)"
+  fi
 done
 
 echo "Done. Skills load immediately; Claude Code agents load on the next session start."

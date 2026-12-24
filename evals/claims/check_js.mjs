@@ -46,10 +46,10 @@ claim(UI, "partial assistant message stays in agent.messages and is re-sent next
   const p = agent.runAgent(); await sleep(120); agent.abortRun(); await settle(p);
   const p2 = agent.runAgent(); await sleep(30); agent.abortRun(); await settle(p2);
   return [bodies[1]?.messages.some(m => m.content === "par"), JSON.stringify(bodies[1]?.messages)]; });
-claim(UI, "textMessageBuffer in onTextMessageContentEvent includes the current delta (render it directly)", async () => {
+claim(UI, "textMessageBuffer in onTextMessageContentEvent excludes the current delta", async () => {
   const { agent } = mk([S, START, C("a"), C("b"), C("c"), END, F]); const b = [];
   agent.subscribe({ onTextMessageContentEvent: ({ textMessageBuffer }) => { b.push(textMessageBuffer); } });
-  await settle(agent.runAgent()); return [b.join() === "a,ab,abc", JSON.stringify(b)]; });
+  await settle(agent.runAgent()); return [b.join() === ",a,ab", JSON.stringify(b)]; });
 claim(UI, "assistant message is pushed to agent.messages on TEXT_MESSAGE_START", async () => {
   const { agent } = mk([S, START], { hang: true }); const p = agent.runAgent(); await sleep(120);
   const r = agent.messages.some(m => m.id === "a1"); agent.abortRun(); await settle(p); return [r, ""]; });
@@ -61,8 +61,8 @@ claim(UI, "HTTP 500 reaches onRunFailed", async () => {
   const { agent } = mk([], { status: 500 }); const seen = [];
   agent.subscribe({ onRunFailed: () => { seen.push("failed"); }, onRunErrorEvent: ({ event }) => { seen.push("error:" + event.code); } });
   const o = await settle(agent.runAgent()); return [seen.includes("failed"), `${seen} | runAgent ${o}`]; });
-claim(UI, "runAgent() without .catch is safe on HTTP error (worked example uses `void agent.runAgent()`)", async () => {
-  const { agent } = mk([], { status: 500 }); const o = await settle(agent.runAgent()); return [o === "resolved", o]; });
+claim(UI, "runAgent() rejects on an HTTP error, so it must be caught", async () => {
+  const { agent } = mk([], { status: 500 }); const o = await settle(agent.runAgent()); return [o.startsWith("rejected"), o]; });
 claim(UI, "onMessagesChanged fires per token while streaming", async () => {
   const { agent } = mk([S, START, C("a"), C("b"), C("c"), END, F]); let n = 0;
   agent.subscribe({ onMessagesChanged: () => { n++; } }); await settle(agent.runAgent()); return [n >= 3, `fired ${n}x`]; });

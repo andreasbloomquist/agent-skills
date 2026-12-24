@@ -28,6 +28,7 @@ def claude(prompt, model, cwd, *extra, timeout=900):
     return ev, res, time.time() - t
 
 def skill_text(name, root):
+    if not (root / name / "SKILL.md").exists(): raise FileNotFoundError(f"no skill {name} in {root}; use --conds none, or --skills-root")
     return "\n\n".join(f"<file path=\"{f.name}\">\n{f.read_text()}\n</file>" for f in [root / name / "SKILL.md", root / name / "reference.md"] if f.exists())
 
 def extract(text):
@@ -93,7 +94,8 @@ def one(a, mode, task, model, cond, n):
             sub = ws / cfg["file"]; sub.parent.mkdir(parents=True, exist_ok=True); sub.write_text(extract(res["result"]))
         else:
             if cond != "none":
-                shutil.copytree(root, ws / ".claude/skills"); shutil.copytree(REPO / "agents", ws / ".claude/agents")
+                skill_text(cfg["skill"], root); shutil.copytree(root, ws / ".claude/skills")
+                if (root.parent / "agents").exists(): shutil.copytree(root.parent / "agents", ws / ".claude/agents")
             if cfg["lang"] == "python": subprocess.run(["cp", "-al", str(PY), str(ws / ".venv")], check=True); prompt += "\n\nThe packages are installed in `.venv`."
             elif cfg["lang"] in ("ts", "tsx"): subprocess.run(["cp", "-al", str(JS / "node_modules"), str(ws / "node_modules")], check=True); shutil.copy(JS / "package.json", ws); prompt += "\n\nThe packages are installed in `node_modules`. Put the file in the current directory."
             ev, res, dt = claude(prompt, model, ws, "--permission-mode", "acceptEdits", "--allowedTools", "Bash Read Write Edit Glob Grep Skill Agent", "--disallowedTools", "WebFetch WebSearch", timeout=1500)
