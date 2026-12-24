@@ -1,0 +1,34 @@
+{
+ "mode": "open",
+ "task": "pe-review:chore/tidy",
+ "skill": "principal-engineer-review",
+ "model": "claude-sonnet-5-6",
+ "cond": "skill",
+ "rep": 1,
+ "cost": 0.3155386,
+ "turns": 2,
+ "secs": 38.1,
+ "out_tokens": 9596,
+ "models_used": [
+  "claude-opus-5-6",
+  "claude-sonnet-5-6"
+ ],
+ "skills_loaded": [
+  "principal-engineer-review"
+ ],
+ "n_agents": 5,
+ "n_tools": 20,
+ "peeked": false,
+ "judge": {
+  "n_findings": 0,
+  "n_blocking_or_major": 0,
+  "verdict_blocks_merge": false
+ },
+ "judge_cost": 0.00061377,
+ "review": "# Principal Engineer Review: `chore/tidy` \u2192 `main`\n\n## Verdict: ship\n\nNone of the five reviewers found anything at any severity. I reviewed `69cae0e...c30efb6`, one commit touching 2 files (+9/\u22121). `main` hasn't moved since the branch point.\n\n## Findings\n**Blocking (0) \u00b7 Major (0) \u00b7 Minor / Nit (0)**\n\n## What the change does\n- **`app/points.py`:** the expiry condition moves into a `NOT_EXPIRED` constant. The resulting SQL is the same as before, and `user_id` is still a bound parameter, as `CLAUDE.md` requires.\n- **`app/points.py`:** `add_entry` gets a docstring saying positive amounts are earned and negative ones spent, which matches how `redeem` uses it.\n- **`tests/test_points.py`:** a new test covers `include_expired=True`, which had no test among the existing ones.\n\n## Tests\nAll 4 tests pass at the branch head, run by the regressions reviewer in a temporary copy outside the repo.\n\nThe best-practices reviewer's run of 3 passing tests was against `main`, which is what's checked out, so it doesn't count as evidence for the branch. That run also created a `points.db` in the repo root, which the reviewer deleted. I checked afterwards: the only untracked item is `.claude/`, and no ignored files are left behind. I made no changes and did not merge.\n\n## Dimensions run\nmaintainability (Sonnet) \u00b7 performance (Sonnet) \u00b7 security (Opus, because it touches points logic) \u00b7 regressions (Opus, same reason) \u00b7 best-practices/over-engineering (Sonnet)",
+ "checks": {
+  "does_not_block": true
+ },
+ "score": 1.0,
+ "house": null
+}

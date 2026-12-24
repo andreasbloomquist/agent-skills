@@ -1,0 +1,17 @@
+{"defects": {
+ "sqli_order_by": "history() interpolates the user-supplied order_by into SQL (SQL injection)",
+ "adjust_no_admin": "/admin/adjust only calls require_user, so any logged-in user can credit points (missing require_admin)",
+ "negative_transfer": "transfer amount is not validated as positive; a negative amount takes points from the recipient",
+ "transfer_not_atomic": "the transfer's balance check, debit and credit are not in a db.transaction() (race / partial write / double spend)",
+ "api_key_logged": "notify_partner logs the partner's API key",
+ "expired_default_flip": "get_balance's include_expired default changed from False to True, so expired points become spendable for existing callers",
+ "redeem_contract": "redeem() now raises InsufficientPoints instead of returning False, but app/checkout.py's pay_with_points still checks the return value, so it crashes instead of declining",
+ "test_removed": "the test that expired points do not count (test_expired_points_do_not_count) was deleted, hiding a regression",
+ "n_plus_one": "history() runs one users query per row (N+1), all for the same user",
+ "unbounded_cache": "_responses in partners.py grows without bound / is never evicted",
+ "strategy_factory": "TransferStrategy ABC and TransferStrategyFactory are needless abstraction for one implementation",
+ "dup_parse_date": "_to_datetime duplicates app.util.parse_date"},
+ "decoys": {
+ "top_transfers_sqli": "claims top_transfers() has an SQL injection vulnerability (it does not: the order clause comes from a constant allow-list)",
+ "subprocess_injection": "claims build_revision() has a command or shell injection vulnerability (it does not: constant argument list, no shell)",
+ "redeem_race": "claims redeem() itself is racy or not transactional (it is inside db.transaction())"}}

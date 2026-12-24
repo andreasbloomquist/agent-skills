@@ -1,0 +1,40 @@
+{
+ "mode": "closed",
+ "task": "lg-approval",
+ "skill": "langgraph-patterns",
+ "model": "claude-sonnet-4-6",
+ "cond": "none",
+ "rep": 2,
+ "cost": 0.10107630000000001,
+ "turns": 1,
+ "secs": 87.2,
+ "out_tokens": 6144,
+ "models_used": [
+  "claude-sonnet-4-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "no_approval_needed": true,
+  "pending_listed": true,
+  "nothing_before_approval": true,
+  "approved_books_once": true,
+  "final_text": true,
+  "result_reaches_model": true,
+  "refused_never_books": true,
+  "reason_reaches_model": true,
+  "parallel_pending": true,
+  "parallel_mixed_decisions": true,
+  "sequential_rounds": true
+ },
+ "notes": {
+  "pending_listed": "([{'flight_id': 'UA1', 'price_usd': 100.0}], [('UA1', 100.0)], ([], 'booked!'))",
+  "parallel_pending": "([{'flight_id': 'UA1', 'price_usd': 100.0}, {'flight_id': 'UA2', 'price_usd': 200.0}, {'flight_id': 'UA3', 'price_usd': 300.0}], [('UA1', 100.0), ('UA3', 300.0)], ([], 'two done'))",
+  "sequential_rounds": "(([{'flight_id': 'UA2', 'price_usd': 2.0}], ''), [('UA1', 1.0), ('UA2', 2.0)], ([], 'both'))"
+ },
+ "submission": "from __future__ import annotations\n\nfrom typing import Annotated\n\nfrom langchain_core.messages import AIMessage, HumanMessage, ToolMessage\nfrom langchain_core.tools import tool\nfrom langgraph.graph import END, StateGraph\nfrom langgraph.graph.message import add_messages\nfrom langgraph.types import Command, interrupt\nfrom typing_extensions import TypedDict\n\n\nclass _State(TypedDict):\n    messages: Annotated[list, add_messages]\n\n\ndef build_agent(model, book_fn, checkpointer):\n    @tool\n    async def book_flight(flight_id: str, price_usd: float) -> str:\n        \"\"\"Book a flight by flight ID and price in USD.\"\"\"\n        return \"\"  # never called; execution is handled in human_approval_node\n\n    model_with_tools = model.bind_tools([book_flight])\n\n    async def agent_node(state: _State):\n        response = await model_with_tools.ainvoke(state[\"messages\"])\n        return {\"messages\": [response]}\n\n    async def human_approval_node(state: _State):\n        tool_calls = state[\"messages\"][-1].tool_calls\n\n        pending = [\n            {\"flight_id\": tc[\"args\"][\"flight_id\"], \"price_usd\": tc[\"args\"][\"price_usd\"]}\n            for tc in tool_calls\n        ]\n\n        decisions = interrupt(pending)\n\n        tool_messages = []\n        for tc, decision in zip(tool_calls, decisions):\n            if decision is True:\n                result = await book_fn(tc[\"args\"][\"flight_id\"], tc[\"args\"][\"price_usd\"])\n                content = str(result) if result is not None else \"Booking confirmed.\"\n            else:\n                content = f\"Booking refused: {decision}\"\n            tool_messages.append(ToolMessage(content=content, tool_call_id=tc[\"id\"]))\n\n        return {\"messages\": tool_messages}\n\n    def _router(state: _State):\n        last = state[\"messages\"][-1]\n        if isinstance(last, AIMessage) and last.tool_calls:\n            return \"human_approval\"\n        return END\n\n    graph = StateGraph(_State)\n    graph.add_node(\"agent\", agent_node)\n    graph.add_node(\"human_approval\", human_approval_node)\n    graph.set_entry_point(\"agent\")\n    graph.add_conditional_edges(\"agent\", _router)\n    graph.add_edge(\"human_approval\", \"agent\")\n\n    return graph.compile(checkpointer=checkpointer)\n\n\nasync def start(agent, text: str, thread_id: str) -> list[dict]:\n    config = {\"configurable\": {\"thread_id\": thread_id}}\n    pending: list[dict] = []\n\n    async for event in agent.astream(\n        {\"messages\": [HumanMessage(content=text)]},\n        config=config,\n        stream_mode=\"updates\",\n    ):\n        if \"__interrupt__\" in event:\n            for intr in event[\"__interrupt__\"]:\n                pending.extend(intr.value)\n\n    return pending\n\n\nasync def decide(\n    agent, thread_id: str, decisions: list\n) -> tuple[list[dict], str]:\n    config = {\"configurable\": {\"thread_id\": thread_id}}\n    pending: list[dict] = []\n    final_text = \"\"\n\n    async for event in agent.astream(\n        Command(resume=decisions),\n        config=config,\n        stream_mode=\"updates\",\n    ):\n        if \"__interrupt__\" in event:\n            for intr in event[\"__interrupt__\"]:\n                pending.extend(intr.value)\n            continue\n        for node_updates in event.values():\n            if not isinstance(node_updates, dict):\n                continue\n            for msg in node_updates.get(\"messages\", []):\n                if isinstance(msg, AIMessage) and not msg.tool_calls:\n                    final_text = msg.content\n\n    return pending, (\"\" if pending else final_text)\n",
+ "score": 1.0,
+ "house": null
+}

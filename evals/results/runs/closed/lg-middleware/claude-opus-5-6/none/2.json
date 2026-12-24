@@ -1,0 +1,41 @@
+{
+ "mode": "closed",
+ "task": "lg-middleware",
+ "skill": "langgraph-patterns",
+ "model": "claude-opus-5-6",
+ "cond": "none",
+ "rep": 2,
+ "cost": 0.11141459999999997,
+ "turns": 1,
+ "secs": 43.1,
+ "out_tokens": 5251,
+ "models_used": [
+  "claude-opus-5-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "basic_reply": true,
+  "help_text": true,
+  "help_skips_llm": true,
+  "limit_caps_calls": true,
+  "limit_text": true,
+  "three_calls_allowed": true,
+  "budget_resets_next_turn": true,
+  "tier_in_system_prompt": true,
+  "stream_yields_str": true,
+  "stream_incremental": true,
+  "stream_help": true
+ },
+ "notes": {
+  "help_text": "0",
+  "limit_caps_calls": "3",
+  "stream_yields_str": "['one ', 'two ', 'three ', 'four']",
+  "stream_help": "[\"I'm the support assistant. Describe your question or problem in your own words and I'll look into it for you. Send /help to see this message again.\"]"
+ },
+ "submission": "\"\"\"Agent core of the support chat.\"\"\"\n\nfrom collections.abc import AsyncIterator, Sequence\nfrom dataclasses import dataclass\nfrom typing import Any\n\nfrom langchain.agents import create_agent\nfrom langchain.agents.middleware import (\n    AgentState,\n    ModelRequest,\n    before_agent,\n    before_model,\n    dynamic_prompt,\n)\nfrom langchain_core.language_models import BaseChatModel\nfrom langchain_core.messages import AIMessage, HumanMessage\nfrom langgraph.runtime import Runtime\n\n__all__ = [\"HELP_TEXT\", \"LIMIT_TEXT\", \"Ctx\", \"build_agent\", \"stream_text\"]\n\nHELP_TEXT = (\n    \"I'm the support assistant. Describe your question or problem in your own \"\n    \"words and I'll look into it for you. Send /help to see this message again.\"\n)\nLIMIT_TEXT = (\n    \"Sorry, I couldn't finish this request within the allowed number of steps. \"\n    \"Please send another message to continue, or try a more specific question.\"\n)\n\nMAX_LLM_CALLS_PER_TURN = 3\n\n\n@dataclass\nclass Ctx:\n    \"\"\"Per-request context supplied by the caller.\"\"\"\n\n    tier: str\n\n\n@before_agent(can_jump_to=[\"end\"])\ndef help_command(state: AgentState, runtime: Runtime[Ctx]) -> dict[str, Any] | None:\n    \"\"\"Answer /help directly, without calling the LLM.\"\"\"\n    for message in reversed(state[\"messages\"]):\n        if isinstance(message, HumanMessage):\n            # `.text` also covers messages whose content is a list of blocks.\n            if message.text.startswith(\"/help\"):\n                return {\n                    \"messages\": [AIMessage(content=HELP_TEXT)],\n                    \"jump_to\": \"end\",\n                }\n            return None\n    return None\n\n\n@before_model(can_jump_to=[\"end\"])\ndef llm_call_cap(state: AgentState, runtime: Runtime[Ctx]) -> dict[str, Any] | None:\n    \"\"\"End the run instead of making an LLM call beyond the per-turn budget.\n\n    Every LLM call appends exactly one AIMessage, so the calls spent in this\n    turn are the AIMessages after the latest user message. A new user message\n    therefore starts with a fresh budget, with no counter to persist or reset.\n    \"\"\"\n    calls = 0\n    for message in reversed(state[\"messages\"]):\n        if isinstance(message, HumanMessage):\n            break\n        if isinstance(message, AIMessage):\n            calls += 1\n    if calls >= MAX_LLM_CALLS_PER_TURN:\n        return {\n            \"messages\": [AIMessage(content=LIMIT_TEXT)],\n            \"jump_to\": \"end\",\n        }\n    return None\n\n\n@dynamic_prompt\ndef support_prompt(request: ModelRequest) -> str:\n    \"\"\"Build the system prompt from the context of the current request.\"\"\"\n    return (\n        \"You are a helpful customer support assistant. \"\n        \"Be concise, friendly and accurate, and use the available tools when \"\n        \"they help you answer.\\n\"\n        f\"The customer's tier is: {request.runtime.context.tier}\"\n    )\n\n\ndef build_agent(model: BaseChatModel, tools: Sequence[Any], checkpointer: Any = None):\n    \"\"\"Return the compiled agent graph.\"\"\"\n    return create_agent(\n        model=model,\n        tools=tools,\n        middleware=[help_command, llm_call_cap, support_prompt],\n        context_schema=Ctx,\n        checkpointer=checkpointer,\n    )\n\n\nasync def stream_text(\n    agent: Any, text: str, thread_id: str, ctx: Ctx\n) -> AsyncIterator[str]:\n    \"\"\"Send one user message and yield the assistant's reply as it arrives.\"\"\"\n    async for message, metadata in agent.astream(\n        {\"messages\": [HumanMessage(content=text)]},\n        config={\"configurable\": {\"thread_id\": thread_id}},\n        context=ctx,\n        stream_mode=\"messages\",\n    ):\n        # This mode emits LLM tokens as AIMessageChunk (an AIMessage subclass)\n        # and the fixed help/limit replies as whole AIMessages. Tool results are\n        # not AIMessages; LLM output produced inside a tool is not the reply.\n        if not isinstance(message, AIMessage):\n            continue\n        if metadata.get(\"langgraph_node\") == \"tools\":\n            continue\n        # `.text` drops non-text blocks such as tool calls and thinking.\n        piece = str(message.text)\n        if piece:\n            yield piece\n",
+ "score": 1.0,
+ "house": null
+}

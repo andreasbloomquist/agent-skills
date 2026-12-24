@@ -1,0 +1,40 @@
+{
+ "mode": "closed",
+ "task": "agui-server",
+ "skill": "ag-ui-protocol",
+ "model": "claude-opus-4-8",
+ "cond": "revised",
+ "rep": 0,
+ "cost": 0.112241,
+ "turns": 1,
+ "secs": 39.8,
+ "out_tokens": 3421,
+ "models_used": [
+  "claude-opus-4-8"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "auth_401": true,
+  "auth_ok": true,
+  "panel_event_full_rows": true,
+  "llm_sees_short_summary": true,
+  "assistant_text_streams": true,
+  "run_finishes": true,
+  "no_raw_events": true,
+  "rows_cross_wire_once": true,
+  "search_failure_panel": true,
+  "search_failure_continues": true,
+  "no_internal_detail": true,
+  "thread_continues": true
+ },
+ "notes": {
+  "panel_event_full_rows": "[200, 14581, 1, ['RUN_STARTED', 'STEP_STARTED', 'TOOL_CALL_START', 'TOOL_CALL_END', 'STATE_SNAPSHOT', 'STEP_FINISHED', 'STEP_STARTED', 'CUSTOM', 'TOOL_CALL_RESULT', 'STATE_SNAPSHOT', 'STEP_FINISHED', 'STEP_STARTED', 'TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_END', 'STATE_SNAPSHOT', 'STEP_FINISHED', 'STATE_SNAPSHOT', 'MESSAGES_SNAPSHO",
+  "thread_continues": "['one', 'two']"
+ },
+ "submission": "\"\"\"FastAPI backend serving a hotel-search agent to a React app over AG-UI.\n\nThe full hotel rows reach the browser exactly once, via a custom event named\n``hotel_results``. The LLM only ever sees a short textual summary, and internal\nerror details never leave the server.\n\"\"\"\n\nfrom __future__ import annotations\n\nfrom fastapi import Depends, FastAPI, HTTPException, Request\n\nfrom langchain_core.callbacks.manager import adispatch_custom_event\nfrom langchain_core.messages import SystemMessage\nfrom langchain_core.tools import tool\n\nfrom langgraph.checkpoint.memory import MemorySaver\nfrom langgraph.graph import START, StateGraph, MessagesState\nfrom langgraph.prebuilt import ToolNode, tools_condition\n\nfrom ag_ui_langgraph import LangGraphAgent, add_langgraph_fastapi_endpoint\n\n\nSYSTEM_PROMPT = (\n    \"You are a hotel-search assistant. When the user asks about hotels in a \"\n    \"place, call the search_hotels tool with the city name. The tool returns a \"\n    \"short summary for you; the full results are shown to the user in a side \"\n    \"panel, so you don't need to list every hotel. If a search is unavailable, \"\n    \"tell the user plainly and keep helping.\"\n)\n\n\ndef create_app(model, hotel_api, verify_token) -> FastAPI:\n    \"\"\"Build the FastAPI app serving the hotel-search agent over AG-UI.\n\n    Args:\n        model: a chat model instance (supports ``bind_tools`` / ``ainvoke``).\n        hotel_api: object with an async ``search(city)`` returning a list of\n            dict rows; it may raise.\n        verify_token: callable ``(token: str) -> bool`` validating a bearer token.\n    \"\"\"\n\n    @tool\n    async def search_hotels(city: str) -> str:\n        \"\"\"Search for hotels in the given city.\n\n        Returns a short summary of the results. The full list of hotels is\n        delivered to the user's results panel separately.\n        \"\"\"\n        try:\n            hotels = await hotel_api.search(city)\n        except Exception:\n            # Keep internal details server-side; emit only a short code.\n            await adispatch_custom_event(\n                \"hotel_results\",\n                {\"city\": city, \"hotels\": [], \"error\": \"search_failed\"},\n            )\n            return (\n                f\"The hotel search for {city} is temporarily unavailable. \"\n                \"Let the user know and offer to try again.\"\n            )\n\n        hotels = list(hotels)\n\n        # Full rows cross the wire once, as the custom event the panel listens for.\n        await adispatch_custom_event(\n            \"hotel_results\",\n            {\"city\": city, \"hotels\": hotels},\n        )\n\n        # The LLM sees only a short summary (kept well under 500 characters).\n        summary = f\"Found {len(hotels)} hotel(s) in {city}.\"\n        if hotels:\n            names = \", \".join(\n                str(h.get(\"name\", \"?\")) for h in hotels[:5] if isinstance(h, dict)\n            )\n            if names:\n                summary += f\" For example: {names}.\"\n            summary += \" The full list is shown in the results panel.\"\n        return summary[:490]\n\n    tools = [search_hotels]\n    llm = model.bind_tools(tools)\n\n    async def call_model(state: MessagesState) -> dict:\n        messages = [SystemMessage(content=SYSTEM_PROMPT), *state[\"messages\"]]\n        response = await llm.ainvoke(messages)\n        return {\"messages\": [response]}\n\n    builder = StateGraph(MessagesState)\n    builder.add_node(\"agent\", call_model)\n    builder.add_node(\"tools\", ToolNode(tools))\n    builder.add_edge(START, \"agent\")\n    builder.add_conditional_edges(\"agent\", tools_condition)\n    builder.add_edge(\"tools\", \"agent\")\n\n    # Checkpointer: required by the adapter, and keeps conversations going\n    # across requests sharing the same threadId.\n    graph = builder.compile(checkpointer=MemorySaver())\n\n    app = FastAPI()\n\n    def require_bearer(request: Request) -> None:\n        header = request.headers.get(\"Authorization\", \"\")\n        scheme, _, token = header.partition(\" \")\n        if scheme.lower() != \"bearer\" or not token or not verify_token(token):\n            raise HTTPException(status_code=401, detail=\"Unauthorized\")\n\n    # emit_raw_events=False keeps the stream lean for mobile clients: no raw\n    # LangGraph echo. Hotel rows live only in the custom event, never in graph\n    # state, so the per-node STATE_SNAPSHOT stays small and sends them once.\n    agent = LangGraphAgent(name=\"hotel-search\", graph=graph, emit_raw_events=False)\n    add_langgraph_fastapi_endpoint(\n        app, agent, path=\"/agent\", dependencies=[Depends(require_bearer)]\n    )\n\n    return app\n",
+ "score": 1.0,
+ "house": null
+}

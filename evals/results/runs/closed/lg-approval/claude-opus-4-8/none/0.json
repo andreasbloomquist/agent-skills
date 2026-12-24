@@ -1,0 +1,40 @@
+{
+ "mode": "closed",
+ "task": "lg-approval",
+ "skill": "langgraph-patterns",
+ "model": "claude-opus-4-8",
+ "cond": "none",
+ "rep": 0,
+ "cost": 0.196101,
+ "turns": 1,
+ "secs": 87.2,
+ "out_tokens": 7141,
+ "models_used": [
+  "claude-opus-4-8"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "no_approval_needed": true,
+  "pending_listed": true,
+  "nothing_before_approval": true,
+  "approved_books_once": true,
+  "final_text": true,
+  "result_reaches_model": true,
+  "refused_never_books": true,
+  "reason_reaches_model": true,
+  "parallel_pending": true,
+  "parallel_mixed_decisions": true,
+  "sequential_rounds": true
+ },
+ "notes": {
+  "pending_listed": "([{'flight_id': 'UA1', 'price_usd': 100.0}], [('UA1', 100.0)], ([], 'booked!'))",
+  "parallel_pending": "([{'flight_id': 'UA1', 'price_usd': 100.0}, {'flight_id': 'UA2', 'price_usd': 200.0}, {'flight_id': 'UA3', 'price_usd': 300.0}], [('UA1', 100.0), ('UA3', 300.0)], ([], 'two done'))",
+  "sequential_rounds": "(([{'flight_id': 'UA2', 'price_usd': 2.0}], ''), [('UA1', 1.0), ('UA2', 2.0)], ([], 'both'))"
+ },
+ "submission": "\"\"\"A flight-booking agent with human-in-the-loop approval for every booking.\n\nBuilt on langgraph 1.2.11 / langchain 1.4.2 / langchain-core 1.6.3, Python 3.13.\n\nDesign\n------\nThe model has a single tool, ``book_flight``. Rather than executing that tool\nwith a normal tool node, the graph routes every requested booking through an\n``approval`` node that pauses the run with a single ``interrupt()`` carrying\n*all* pending bookings for the current assistant turn. A human resumes the run\nby supplying one decision per pending booking (in the same order). Only then,\n*after* the interrupt, does ``book_fn`` run -- exactly once per approved booking\nand never for a refused one. Refusal reasons are fed back to the model as the\ntool result so it is always told why a booking was declined.\n\"\"\"\n\nfrom __future__ import annotations\n\nfrom langchain_core.messages import HumanMessage, ToolMessage\nfrom langchain_core.tools import tool\nfrom langgraph.graph import END, START, MessagesState, StateGraph\nfrom langgraph.types import Command, interrupt\n\n\n@tool\ndef book_flight(flight_id: str, price_usd: float) -> str:\n    \"\"\"Book a flight by charging the traveler's card.\n\n    A human must approve the booking before the card is charged.\n\n    Args:\n        flight_id: Identifier of the flight to book.\n        price_usd: Price to charge, in US dollars.\n    \"\"\"\n    # Execution is handled by the approval node (after human sign-off), so this\n    # body is never actually invoked. It exists only to describe the tool's\n    # schema to the model.\n    raise RuntimeError(\"book_flight must be executed via the approval node\")\n\n\ndef build_agent(model, book_fn, checkpointer):\n    \"\"\"Compile and return the booking agent graph.\n\n    Args:\n        model: A chat model supporting ``bind_tools`` and async ``ainvoke``.\n        book_fn: ``async (flight_id, price_usd) -> str``; charges the card and\n            returns a string shown to the model. Runs exactly once per approved\n            booking, never for a refused one.\n        checkpointer: A langgraph checkpointer (required for interrupt/resume).\n    \"\"\"\n    model_with_tools = model.bind_tools([book_flight])\n\n    async def call_model(state: MessagesState):\n        response = await model_with_tools.ainvoke(state[\"messages\"])\n        return {\"messages\": [response]}\n\n    async def approval(state: MessagesState):\n        last = state[\"messages\"][-1]\n        tool_calls = list(getattr(last, \"tool_calls\", []) or [])\n\n        # Collect every requested booking, in request order. No side effects\n        # here, so this is safe to recompute when the node replays on resume.\n        pending = [\n            {\n                \"flight_id\": tc[\"args\"][\"flight_id\"],\n                \"price_usd\": tc[\"args\"][\"price_usd\"],\n            }\n            for tc in tool_calls\n        ]\n\n        # Pause until a human supplies one decision per pending booking. On\n        # resume, `interrupt` returns the decisions list and execution continues\n        # below -- so charging only ever happens post-approval.\n        decisions = interrupt(pending)\n\n        messages = []\n        for tc, decision in zip(tool_calls, decisions):\n            if decision is True:\n                result = await book_fn(\n                    tc[\"args\"][\"flight_id\"], tc[\"args\"][\"price_usd\"]\n                )\n            else:\n                result = f\"Booking refused by the human. Reason: {decision}\"\n            messages.append(\n                ToolMessage(content=result, tool_call_id=tc[\"id\"])\n            )\n        return {\"messages\": messages}\n\n    def route(state: MessagesState):\n        last = state[\"messages\"][-1]\n        if getattr(last, \"tool_calls\", None):\n            return \"approval\"\n        return END\n\n    graph = StateGraph(MessagesState)\n    graph.add_node(\"agent\", call_model)\n    graph.add_node(\"approval\", approval)\n    graph.add_edge(START, \"agent\")\n    graph.add_conditional_edges(\"agent\", route, [\"approval\", END])\n    graph.add_edge(\"approval\", \"agent\")\n\n    return graph.compile(checkpointer=checkpointer)\n\n\ndef _pending_from(result) -> list:\n    \"\"\"Extract the list of bookings awaiting approval, or [] if none.\"\"\"\n    interrupts = result.get(\"__interrupt__\")\n    if not interrupts:\n        return []\n    # A single interrupt carries the full ordered list of pending bookings.\n    return list(interrupts[0].value)\n\n\nasync def start(agent, text, thread_id):\n    \"\"\"Send a user message; return the bookings awaiting approval (in order).\n\n    Each entry is ``{\"flight_id\": ..., \"price_usd\": ...}``. Returns ``[]`` if\n    the run finished without needing any approval.\n    \"\"\"\n    config = {\"configurable\": {\"thread_id\": thread_id}}\n    result = await agent.ainvoke({\"messages\": [HumanMessage(text)]}, config)\n    return _pending_from(result)\n\n\nasync def decide(agent, thread_id, decisions):\n    \"\"\"Resume a paused run with one decision per waiting booking (same order).\n\n    Each decision is ``True`` to approve, or a string reason to refuse.\n\n    Returns ``(pending, text)``: any further bookings now awaiting approval, and\n    the assistant's final text (``\"\"`` while more approvals are still pending).\n    \"\"\"\n    config = {\"configurable\": {\"thread_id\": thread_id}}\n    result = await agent.ainvoke(Command(resume=list(decisions)), config)\n\n    pending = _pending_from(result)\n    if pending:\n        return pending, \"\"\n\n    final = result[\"messages\"][-1]\n    content = final.content\n    if not isinstance(content, str):\n        # Some models return structured content blocks; join any text parts.\n        parts = []\n        for block in content or []:\n            if isinstance(block, str):\n                parts.append(block)\n            elif isinstance(block, dict) and block.get(\"type\") == \"text\":\n                parts.append(block.get(\"text\", \"\"))\n        content = \"\".join(parts)\n    return [], content\n",
+ "score": 1.0,
+ "house": null
+}

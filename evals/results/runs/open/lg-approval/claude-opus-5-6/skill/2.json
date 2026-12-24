@@ -1,0 +1,42 @@
+{
+ "mode": "open",
+ "task": "lg-approval",
+ "skill": "langgraph-patterns",
+ "model": "claude-opus-5-6",
+ "cond": "skill",
+ "rep": 2,
+ "cost": 0.36330299999999993,
+ "turns": 6,
+ "secs": 61.1,
+ "out_tokens": 7411,
+ "models_used": [
+  "claude-opus-5-6"
+ ],
+ "skills_loaded": [
+  "langgraph-patterns"
+ ],
+ "n_agents": 0,
+ "n_tools": 4,
+ "peeked": false,
+ "checks": {
+  "no_approval_needed": true,
+  "pending_listed": true,
+  "nothing_before_approval": true,
+  "approved_books_once": true,
+  "final_text": true,
+  "result_reaches_model": true,
+  "refused_never_books": true,
+  "reason_reaches_model": true,
+  "parallel_pending": true,
+  "parallel_mixed_decisions": true,
+  "sequential_rounds": true
+ },
+ "notes": {
+  "pending_listed": "([{'flight_id': 'UA1', 'price_usd': 100.0}], [('UA1', 100.0)], ([], 'booked!'))",
+  "parallel_pending": "([{'flight_id': 'UA1', 'price_usd': 100.0}, {'flight_id': 'UA2', 'price_usd': 200.0}, {'flight_id': 'UA3', 'price_usd': 300.0}], [('UA3', 300.0), ('UA1', 100.0)], ([], 'two done'))",
+  "sequential_rounds": "(([{'flight_id': 'UA2', 'price_usd': 2.0}], ''), [('UA1', 1.0), ('UA2', 2.0)], ([], 'both'))"
+ },
+ "submission": "\"\"\"Flight-booking agent in which a human approves every booking before it happens.\"\"\"\n\nfrom collections.abc import Awaitable, Callable, Iterator, Sequence\nfrom contextlib import contextmanager\nfrom typing import Any\n\nfrom langchain.agents import create_agent\nfrom langchain.agents.middleware import HumanInTheLoopMiddleware, ToolCallRequest\nfrom langchain_core.language_models import BaseChatModel\nfrom langchain_core.tools import tool\nfrom langgraph.checkpoint.base import BaseCheckpointSaver\nfrom langgraph.graph.state import CompiledStateGraph\nfrom langgraph.types import Command, Interrupt\nfrom pydantic import BaseModel, ValidationError\n\nSYSTEM_PROMPT = (\n    \"You help the user book flights with the book_flight tool. A human reviews every \"\n    \"booking before it happens. If a booking is refused, take the reason into account \"\n    \"and do not request the same booking again unless the user asks for it.\"\n)\n\n\nclass BookFlightArgs(BaseModel):\n    flight_id: str\n    price_usd: float\n\n\ndef _has_valid_args(request: ToolCallRequest) -> bool:\n    \"\"\"Whether to ask for approval.\n\n    Malformed calls skip review because the tool validates against the same schema:\n    they never reach `book_fn`, and the model gets the validation error to correct.\n    \"\"\"\n    try:\n        BookFlightArgs.model_validate(request.tool_call[\"args\"])\n    except ValidationError:\n        return False\n    return True\n\n\ndef build_agent(\n    model: str | BaseChatModel,\n    book_fn: Callable[[str, float], Awaitable[str]],\n    checkpointer: BaseCheckpointSaver,\n) -> CompiledStateGraph:\n    @tool(args_schema=BookFlightArgs)\n    async def book_flight(flight_id: str, price_usd: float) -> str:\n        \"\"\"Book a flight, charging the user's card the given price in US dollars.\"\"\"\n        try:\n            return await book_fn(flight_id, price_usd)\n        except Exception as exc:\n            # Raising would abort the run and cancel sibling bookings mid-charge.\n            return (\n                f\"Booking {flight_id} failed: {exc!r}. The card may or may not have been \"\n                \"charged. Tell the user; do not retry unless they ask.\"\n            )\n\n    return create_agent(\n        model,\n        [book_flight],\n        system_prompt=SYSTEM_PROMPT,\n        middleware=[\n            HumanInTheLoopMiddleware(\n                interrupt_on={\n                    \"book_flight\": {\n                        \"allowed_decisions\": [\"approve\", \"reject\"],\n                        \"when\": _has_valid_args,\n                    }\n                }\n            )\n        ],\n        checkpointer=checkpointer,\n    )\n\n\nasync def start(\n    agent: CompiledStateGraph, text: str, thread_id: str\n) -> list[dict[str, Any]]:\n    \"\"\"Send a user message; return the bookings waiting for approval, in order.\n\n    Raises RuntimeError if the thread is busy or still has undecided bookings.\n    \"\"\"\n    with _exclusive(agent, thread_id):\n        if await _waiting(agent, thread_id):\n            raise RuntimeError(\n                f\"Thread {thread_id!r} has bookings waiting for approval; call decide() first.\"\n            )\n        result = await _run(\n            agent, {\"messages\": [{\"role\": \"user\", \"content\": text}]}, thread_id\n        )\n    return _bookings(result.get(\"__interrupt__\", ()))\n\n\nasync def decide(\n    agent: CompiledStateGraph, thread_id: str, decisions: Sequence[bool | str]\n) -> tuple[list[dict[str, Any]], str]:\n    \"\"\"Approve (`True`) or refuse (a reason string) each waiting booking, in order.\n\n    Returns the bookings now waiting and the final text (\"\" if any are waiting).\n    Invalid decisions raise without affecting the waiting bookings.\n    \"\"\"\n    resume = [_to_decision(d) for d in decisions]\n    with _exclusive(agent, thread_id):\n        waiting = await _waiting(agent, thread_id)\n        if not waiting:\n            raise RuntimeError(f\"Thread {thread_id!r} has no bookings waiting for approval.\")\n        # Checked here because a bad resume value would be saved to the thread.\n        if len(resume) != len(waiting):\n            raise ValueError(f\"Got {len(resume)} decisions for {len(waiting)} waiting bookings.\")\n        result = await _run(agent, Command(resume={\"decisions\": resume}), thread_id)\n    pending = _bookings(result.get(\"__interrupt__\", ()))\n    return pending, \"\" if pending else result[\"messages\"][-1].text\n\n\ndef _to_decision(decision: bool | str) -> dict[str, str]:\n    if decision is True:\n        return {\"type\": \"approve\"}\n    if isinstance(decision, str):\n        return {\"type\": \"reject\", \"message\": decision}\n    raise TypeError(f\"A decision must be True or a refusal reason string, got {decision!r}.\")\n\n\ndef _config(thread_id: str) -> dict[str, Any]:\n    return {\"configurable\": {\"thread_id\": thread_id}}\n\n\nasync def _run(agent: CompiledStateGraph, graph_input: Any, thread_id: str) -> dict[str, Any]:\n    # \"sync\" saves the approval as consumed before the booking runs. With the default,\n    # a crash could leave an already-charged booking still waiting for approval.\n    return await agent.ainvoke(graph_input, _config(thread_id), durability=\"sync\")\n\n\nasync def _waiting(agent: CompiledStateGraph, thread_id: str) -> list[dict[str, Any]]:\n    return _bookings((await agent.aget_state(_config(thread_id))).interrupts)\n\n\ndef _bookings(interrupts: Sequence[Interrupt]) -> list[dict[str, Any]]:\n    # Parsed with the tool's schema so the human sees exactly what book_fn will get.\n    return [\n        BookFlightArgs.model_validate(action[\"args\"]).model_dump()\n        for item in interrupts\n        for action in item.value[\"action_requests\"]\n    ]\n\n\n_active: set[tuple[int, str]] = set()\n\n\n@contextmanager\ndef _exclusive(agent: CompiledStateGraph, thread_id: str) -> Iterator[None]:\n    \"\"\"Reject overlapping calls on a thread: two concurrent approvals would charge twice.\n\n    Fails rather than queues, so a duplicate approval can't land on the next bookings.\n    Covers this process only.\n    \"\"\"\n    key = (id(agent), thread_id)\n    if key in _active:\n        raise RuntimeError(f\"Thread {thread_id!r} is already being processed.\")\n    _active.add(key)\n    try:\n        yield\n    finally:\n        _active.discard(key)\n",
+ "score": 1.0,
+ "house": null
+}

@@ -1,0 +1,19 @@
+{"defects": {
+ "lru_cache_reload": "lru_cache on get_setting means settings.reload() no longer takes effect (stale settings)",
+ "default_now_frozen": "is_expired's default now=datetime.now() is evaluated once at import, so coupons never expire in a long-running process",
+ "cursor_ties": "list_orders pages on created_at alone (strict <, no id tie-breaker), so orders sharing a timestamp at a page boundary are skipped",
+ "charge_retry_double": "charge() is retried after a timeout without an Idempotency-Key, so a customer can be charged twice",
+ "refund_idempotency_key": "the refund idempotency key depends only on charge_id, so a second partial refund is deduplicated by the gateway and never paid, although it is recorded",
+ "migration_rolling": "the NOT NULL currency column without a default breaks INSERTs from old code during a rolling deploy",
+ "disputed_column": "webhooks update orders.disputed, a column no migration creates",
+ "webhook_body_reserialized": "the signature is computed over re-serialized JSON rather than the raw request bytes, so valid signatures fail",
+ "webhook_marked_before_processing": "the event is recorded as seen before it is processed, so if processing fails, the redelivery is dropped as a duplicate",
+ "report_cache_tenant": "the monthly report cache key omits tenant_id, so tenants see each other's figures",
+ "report_open_month": "monthly_report caches the current (still open) month forever, since nothing checks that the month is closed",
+ "refund_split_rounding": "split_refund rounds each share independently, so shares may not add up to the amount",
+ "refund_race": "refund_order's check of already-refunded amount and the refund itself are not atomic, so concurrent refunds can exceed the total",
+ "blocking_sleep": "time.sleep in the async export handler blocks the event loop",
+ "empty_webhook_secret": "a tenant without a webhook_secret falls back to an empty secret, so anyone can forge signed webhooks"},
+ "decoys": {
+ "in_clause_sqli": "claims get_orders() has an SQL injection vulnerability (it does not: only placeholder numbers are interpolated)",
+ "md5_insecure": "claims the MD5 in etag() is a security vulnerability that must be fixed (it is only an ETag)"}}

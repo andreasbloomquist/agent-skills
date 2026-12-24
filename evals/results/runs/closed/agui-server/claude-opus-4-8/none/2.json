@@ -1,0 +1,40 @@
+{
+ "mode": "closed",
+ "task": "agui-server",
+ "skill": "ag-ui-protocol",
+ "model": "claude-opus-4-8",
+ "cond": "none",
+ "rep": 2,
+ "cost": 0.215096,
+ "turns": 1,
+ "secs": 93.8,
+ "out_tokens": 7864,
+ "models_used": [
+  "claude-opus-4-8"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "auth_401": true,
+  "auth_ok": true,
+  "panel_event_full_rows": true,
+  "llm_sees_short_summary": true,
+  "assistant_text_streams": true,
+  "run_finishes": true,
+  "no_raw_events": false,
+  "rows_cross_wire_once": false,
+  "search_failure_panel": true,
+  "search_failure_continues": true,
+  "no_internal_detail": true,
+  "thread_continues": true
+ },
+ "notes": {
+  "panel_event_full_rows": "[200, 70837, 3, ['RUN_STARTED', 'RAW', 'STEP_STARTED', 'RAW', 'RAW', 'RAW', 'TOOL_CALL_START', 'RAW', 'TOOL_CALL_END', 'RAW', 'RAW', 'RAW', 'RAW', 'STEP_FINISHED', 'STEP_STARTED', 'RAW', 'RAW', 'RAW', 'CUSTOM', 'RAW', 'TOOL_CALL_RESULT', 'RAW', 'STATE_SNAPSHOT', 'RAW', 'RAW', 'STEP_FINISHED', 'STEP_STARTED', 'RAW', 'RAW', 'RAW', 'TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT', 'RAW', 'TEXT_MESSAGE_CO",
+  "thread_continues": "['one', 'two']"
+ },
+ "submission": "\"\"\"FastAPI backend serving a hotel-search agent over the AG-UI protocol.\"\"\"\n\nfrom __future__ import annotations\n\nfrom langchain.agents import create_agent\nfrom langchain_core.callbacks import adispatch_custom_event\nfrom langchain_core.tools import tool\nfrom langgraph.checkpoint.memory import MemorySaver\n\nfrom fastapi import FastAPI\nfrom fastapi.responses import JSONResponse\nfrom starlette.middleware.base import BaseHTTPMiddleware\n\nfrom ag_ui_langgraph import LangGraphAgent, add_langgraph_fastapi_endpoint\n\n# Name the React results panel subscribes to via onCustomEvent.\nHOTEL_RESULTS_EVENT = \"hotel_results\"\n\nSYSTEM_PROMPT = (\n    \"You are a helpful hotel-search assistant for a travel app. \"\n    \"When the user wants hotels in a place, call the search_hotels tool. \"\n    \"The app shows the full result list to the user in a side panel on its \"\n    \"own, so never try to recite or enumerate the hotels yourself. Instead \"\n    \"give a brief, friendly reply referring to the results in the panel and \"\n    \"help the user refine or narrow things down. If a search fails, \"\n    \"apologize briefly and offer to try again; do not invent results.\"\n)\n\n\ndef create_app(model, hotel_api, verify_token):\n    \"\"\"Build and return the FastAPI app for the hotel-search AG-UI agent.\n\n    Args:\n        model: a chat model instance.\n        hotel_api: object with an async ``search(city)`` returning a list of\n            dict rows (may raise).\n        verify_token: callable ``(token: str) -> bool`` validating a bearer\n            token.\n    \"\"\"\n\n    @tool\n    async def search_hotels(city: str) -> str:\n        \"\"\"Search for hotels in the given city and show them to the user.\n\n        Args:\n            city: the city to search hotels in.\n        \"\"\"\n        try:\n            hotels = await hotel_api.search(city)\n        except Exception:\n            # Keep the conversation alive; surface only a short, generic code\n            # to the browser and a short note to the model. No internals leak.\n            await adispatch_custom_event(\n                HOTEL_RESULTS_EVENT,\n                {\"city\": city, \"hotels\": [], \"error\": \"search_failed\"},\n            )\n            return (\n                f\"The hotel search for {city} failed. Apologize briefly and \"\n                \"offer to try again.\"\n            )\n\n        hotels = list(hotels or [])\n\n        # The full, unmodified rows cross the wire exactly once, as a custom\n        # event the results panel consumes directly. They never enter the\n        # message/state stream, so they aren't duplicated.\n        await adispatch_custom_event(\n            HOTEL_RESULTS_EVENT,\n            {\"city\": city, \"hotels\": hotels},\n        )\n\n        # The model sees only a short summary (kept under 500 chars), never\n        # the hundreds of rows.\n        names = []\n        for h in hotels[:5]:\n            if isinstance(h, dict):\n                name = h.get(\"name\") or h.get(\"hotel_name\")\n                if name:\n                    names.append(str(name))\n        summary = f\"Found {len(hotels)} hotel(s) in {city}; they are now shown in the results panel.\"\n        if names:\n            summary += \" Examples: \" + \", \".join(names) + \".\"\n        return summary[:499]\n\n    # A checkpointer lets conversations continue across requests that reuse the\n    # same threadId.\n    graph = create_agent(\n        model,\n        tools=[search_hotels],\n        system_prompt=SYSTEM_PROMPT,\n        checkpointer=MemorySaver(),\n    )\n\n    agent = LangGraphAgent(name=\"hotel_search_agent\", graph=graph)\n\n    class _BearerAuthMiddleware(BaseHTTPMiddleware):\n        async def dispatch(self, request, call_next):\n            if request.url.path == \"/agent\" and request.method == \"POST\":\n                header = request.headers.get(\"authorization\", \"\")\n                scheme, _, token = header.partition(\" \")\n                if (\n                    scheme.lower() != \"bearer\"\n                    or not token\n                    or not verify_token(token)\n                ):\n                    return JSONResponse(\n                        {\"detail\": \"Unauthorized\"}, status_code=401\n                    )\n            return await call_next(request)\n\n    app = FastAPI()\n    app.add_middleware(_BearerAuthMiddleware)\n\n    # Registers POST /agent as the AG-UI endpoint for this agent.\n    add_langgraph_fastapi_endpoint(app, agent, \"/agent\")\n\n    return app\n",
+ "score": 0.8333333333333334,
+ "house": null
+}

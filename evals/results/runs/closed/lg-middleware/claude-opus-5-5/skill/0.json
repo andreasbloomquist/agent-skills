@@ -1,0 +1,41 @@
+{
+ "mode": "closed",
+ "task": "lg-middleware",
+ "skill": "langgraph-patterns",
+ "model": "claude-opus-5-5",
+ "cond": "skill",
+ "rep": 0,
+ "cost": 0.1554796,
+ "turns": 1,
+ "secs": 34.0,
+ "out_tokens": 3908,
+ "models_used": [
+  "claude-opus-5-5"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "basic_reply": true,
+  "help_text": true,
+  "help_skips_llm": true,
+  "limit_caps_calls": true,
+  "limit_text": true,
+  "three_calls_allowed": true,
+  "budget_resets_next_turn": true,
+  "tier_in_system_prompt": true,
+  "stream_yields_str": true,
+  "stream_incremental": true,
+  "stream_help": true
+ },
+ "notes": {
+  "help_text": "0",
+  "limit_caps_calls": "3",
+  "stream_yields_str": "['one ', 'two ', 'three ', 'four']",
+  "stream_help": "[\"I'm the support assistant. Ask me about your account, orders, billing or our products and I'll do my best to help. Type /help at any time to see this message again.\"]"
+ },
+ "submission": "\"\"\"Agent core of the support chat.\n\nlanggraph 1.2.11 / langchain 1.4.2 / langchain-core 1.6.3 / langchain-anthropic 1.7.2\n\"\"\"\n\nfrom __future__ import annotations\n\nfrom collections.abc import AsyncIterator, Awaitable, Callable, Sequence\nfrom dataclasses import dataclass\nfrom typing import Any\n\nfrom typing_extensions import NotRequired\n\nfrom langchain.agents import create_agent\nfrom langchain.agents.middleware import (\n    AgentMiddleware,\n    AgentState,\n    ModelRequest,\n    ModelResponse,\n    hook_config,\n)\nfrom langchain_core.callbacks import adispatch_custom_event\nfrom langchain_core.messages import AIMessage, HumanMessage, SystemMessage\nfrom langgraph.runtime import Runtime\n\nHELP_TEXT = (\n    \"I'm the support assistant. Ask me about your account, orders, billing or \"\n    \"our products and I'll do my best to help. Type /help at any time to see \"\n    \"this message again.\"\n)\n\nLIMIT_TEXT = (\n    \"Sorry, I couldn't finish answering that within this turn. Please rephrase \"\n    \"or narrow down your question and I'll try again.\"\n)\n\nMAX_MODEL_CALLS_PER_TURN = 3\n\nBASE_SYSTEM_PROMPT = (\n    \"You are a helpful, concise customer-support assistant. Use the available \"\n    \"tools when they help answer the customer's question.\"\n)\n\n# Name of the custom event used to surface replies that never pass through the LLM\n# (the /help fast path and the cost-cap message) to streaming callers.\n_CANNED_EVENT = \"support_canned_reply\"\n\n\n@dataclass\nclass Ctx:\n    tier: str\n\n\nclass SupportState(AgentState):\n    model_calls: NotRequired[int]\n\n\ndef _system_prompt(tier: str) -> str:\n    return f\"{BASE_SYSTEM_PROMPT}\\n\\nThe customer's support tier is: {tier}.\"\n\n\ndef _tier_from_runtime(runtime: Any) -> str:\n    ctx = getattr(runtime, \"context\", None) if runtime is not None else None\n    tier = getattr(ctx, \"tier\", None)\n    return tier if tier else \"unknown\"\n\n\nclass SupportMiddleware(AgentMiddleware):\n    \"\"\"/help fast path, per-turn model-call budget, tier-aware system prompt.\"\"\"\n\n    state_schema = SupportState\n\n    @hook_config(can_jump_to=[\"end\"])\n    async def abefore_agent(\n        self, state: SupportState, runtime: Runtime[Ctx]\n    ) -> dict[str, Any] | None:\n        # Runs once per user turn: reset the budget.\n        messages = state.get(\"messages\", [])\n        last = messages[-1] if messages else None\n        if isinstance(last, HumanMessage) and last.text.lstrip().startswith(\"/help\"):\n            await adispatch_custom_event(_CANNED_EVENT, {\"text\": HELP_TEXT})\n            return {\n                \"model_calls\": 0,\n                \"jump_to\": \"end\",\n                \"messages\": [AIMessage(content=HELP_TEXT)],\n            }\n        return {\"model_calls\": 0}\n\n    @hook_config(can_jump_to=[\"end\"])\n    async def abefore_model(\n        self, state: SupportState, runtime: Runtime[Ctx]\n    ) -> dict[str, Any] | None:\n        calls = state.get(\"model_calls\", 0) or 0\n        if calls >= MAX_MODEL_CALLS_PER_TURN:\n            await adispatch_custom_event(_CANNED_EVENT, {\"text\": LIMIT_TEXT})\n            return {\"jump_to\": \"end\", \"messages\": [AIMessage(content=LIMIT_TEXT)]}\n        return {\"model_calls\": calls + 1}\n\n    def wrap_model_call(\n        self,\n        request: ModelRequest,\n        handler: Callable[[ModelRequest], ModelResponse],\n    ) -> ModelResponse:\n        tier = _tier_from_runtime(request.runtime)\n        return handler(\n            request.override(system_message=SystemMessage(content=_system_prompt(tier)))\n        )\n\n    async def awrap_model_call(\n        self,\n        request: ModelRequest,\n        handler: Callable[[ModelRequest], Awaitable[ModelResponse]],\n    ) -> ModelResponse:\n        tier = _tier_from_runtime(request.runtime)\n        return await handler(\n            request.override(system_message=SystemMessage(content=_system_prompt(tier)))\n        )\n\n\ndef build_agent(model: Any, tools: Sequence[Any], checkpointer: Any = None):\n    \"\"\"Return the compiled support agent graph.\"\"\"\n    return create_agent(\n        model,\n        list(tools),\n        system_prompt=BASE_SYSTEM_PROMPT,\n        middleware=[SupportMiddleware()],\n        context_schema=Ctx,\n        checkpointer=checkpointer,\n    )\n\n\nasync def stream_text(\n    agent: Any, text: str, thread_id: str, ctx: Ctx\n) -> AsyncIterator[str]:\n    \"\"\"Send one user message and yield the assistant's reply as text pieces.\"\"\"\n    config = {\"configurable\": {\"thread_id\": thread_id}}\n    async for ev in agent.astream_events(\n        {\"messages\": [HumanMessage(content=text)]},\n        config=config,\n        context=ctx,\n        version=\"v2\",\n    ):\n        kind = ev[\"event\"]\n        if kind == \"on_chat_model_stream\":\n            chunk = ev[\"data\"].get(\"chunk\")\n            piece = getattr(chunk, \"text\", \"\") if chunk is not None else \"\"\n            if isinstance(piece, str) and piece:\n                yield piece\n        elif kind == \"on_custom_event\" and ev.get(\"name\") == _CANNED_EVENT:\n            data = ev.get(\"data\") or {}\n            piece = data.get(\"text\", \"\")\n            if piece:\n                yield piece\n",
+ "score": 1.0,
+ "house": null
+}

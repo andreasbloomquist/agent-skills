@@ -1,0 +1,40 @@
+{
+ "mode": "closed",
+ "task": "agui-server",
+ "skill": "ag-ui-protocol",
+ "model": "claude-opus-5-5",
+ "cond": "revised",
+ "rep": 2,
+ "cost": 0.0646406,
+ "turns": 1,
+ "secs": 23.1,
+ "out_tokens": 2904,
+ "models_used": [
+  "claude-opus-5-5"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "auth_401": true,
+  "auth_ok": true,
+  "panel_event_full_rows": true,
+  "llm_sees_short_summary": true,
+  "assistant_text_streams": true,
+  "run_finishes": true,
+  "no_raw_events": true,
+  "rows_cross_wire_once": true,
+  "search_failure_panel": true,
+  "search_failure_continues": true,
+  "no_internal_detail": true,
+  "thread_continues": true
+ },
+ "notes": {
+  "panel_event_full_rows": "[200, 14605, 1, ['RUN_STARTED', 'STEP_STARTED', 'TOOL_CALL_START', 'TOOL_CALL_END', 'STATE_SNAPSHOT', 'STEP_FINISHED', 'STEP_STARTED', 'CUSTOM', 'TOOL_CALL_RESULT', 'STATE_SNAPSHOT', 'STEP_FINISHED', 'STEP_STARTED', 'TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_END', 'STATE_SNAPSHOT', 'STEP_FINISHED', 'STATE_SNAPSHOT', 'MESSAGES_SNAPSHO",
+  "thread_continues": "['one', 'two']"
+ },
+ "submission": "\"\"\"FastAPI backend serving a hotel-search LangGraph agent over AG-UI.\"\"\"\n\nfrom __future__ import annotations\n\nimport logging\nfrom typing import Any, Awaitable, Callable\n\nfrom ag_ui_langgraph import LangGraphAgent, add_langgraph_fastapi_endpoint\nfrom fastapi import Depends, FastAPI, HTTPException, status\nfrom fastapi.security import HTTPAuthorizationCredentials, HTTPBearer\nfrom langchain_core.callbacks.manager import adispatch_custom_event\nfrom langchain_core.messages import SystemMessage\nfrom langchain_core.runnables import RunnableConfig\nfrom langchain_core.tools import tool\nfrom langgraph.checkpoint.memory import InMemorySaver\nfrom langgraph.graph import END, START, MessagesState, StateGraph\nfrom langgraph.prebuilt import ToolNode, tools_condition\n\nlogger = logging.getLogger(__name__)\n\nHOTEL_RESULTS_EVENT = \"hotel_results\"\nMAX_SUMMARY_CHARS = 499\nSEARCH_FAILED = \"search_failed\"\n\nSYSTEM_PROMPT = (\n    \"You are a helpful hotel-search assistant. Use the search_hotels tool to \"\n    \"find hotels in a city. The full result list is shown to the user in a \"\n    \"separate results panel, so only summarise briefly. If a search fails, \"\n    \"apologise and suggest trying again or another city.\"\n)\n\n\ndef _summarise(city: str, hotels: list[Any]) -> str:\n    \"\"\"Build a short (<500 chars) summary for the LLM.\"\"\"\n    count = len(hotels)\n    if count == 0:\n        text = f\"No hotels found in {city}.\"\n    else:\n        names: list[str] = []\n        for row in hotels[:5]:\n            if isinstance(row, dict):\n                name = row.get(\"name\") or row.get(\"title\")\n                if name:\n                    names.append(str(name)[:60])\n        text = (\n            f\"Found {count} hotels in {city}; the full list is displayed in \"\n            f\"the user's results panel.\"\n        )\n        if names:\n            text += \" Examples: \" + \"; \".join(names) + \".\"\n    if len(text) > MAX_SUMMARY_CHARS:\n        text = text[: MAX_SUMMARY_CHARS - 3] + \"...\"\n    return text\n\n\ndef _build_graph(model: Any, hotel_api: Any):\n    @tool\n    async def search_hotels(city: str, config: RunnableConfig) -> str:\n        \"\"\"Search for hotels in the given city.\"\"\"\n        city_label = str(city)[:100]\n        try:\n            hotels = await hotel_api.search(city)\n            if not isinstance(hotels, list):\n                hotels = list(hotels or [])\n        except Exception:  # never let a tool exception end the run\n            logger.exception(\"hotel search failed for city=%r\", city)\n            await adispatch_custom_event(\n                HOTEL_RESULTS_EVENT,\n                {\"city\": city, \"hotels\": [], \"error\": SEARCH_FAILED},\n                config=config,\n            )\n            return (\n                f\"The hotel search for {city_label} failed due to a temporary \"\n                \"error. Let the user know and suggest trying again.\"\n            )[:MAX_SUMMARY_CHARS]\n\n        # Rows go to the browser exactly once, via the custom event. They are\n        # not returned as tool output or artifact, so they never enter graph\n        # state / STATE_SNAPSHOT or the LLM context.\n        await adispatch_custom_event(\n            HOTEL_RESULTS_EVENT,\n            {\"city\": city, \"hotels\": hotels},\n            config=config,\n        )\n        return _summarise(city_label, hotels)\n\n    tools = [search_hotels]\n    bound_model = model.bind_tools(tools)\n\n    async def call_model(state: MessagesState, config: RunnableConfig):\n        messages = [SystemMessage(content=SYSTEM_PROMPT), *state[\"messages\"]]\n        response = await bound_model.ainvoke(messages, config)\n        return {\"messages\": [response]}\n\n    builder = StateGraph(MessagesState)\n    builder.add_node(\"agent\", call_model)\n    builder.add_node(\"tools\", ToolNode(tools))\n    builder.add_edge(START, \"agent\")\n    builder.add_conditional_edges(\"agent\", tools_condition, {\"tools\": \"tools\", END: END})\n    builder.add_edge(\"tools\", \"agent\")\n\n    # Checkpointer keeps conversations alive across requests sharing a threadId.\n    return builder.compile(checkpointer=InMemorySaver())\n\n\ndef create_app(\n    model: Any,\n    hotel_api: Any,\n    verify_token: Callable[[str], bool],\n) -> FastAPI:\n    bearer = HTTPBearer(auto_error=False)\n\n    async def require_auth(\n        credentials: HTTPAuthorizationCredentials | None = Depends(bearer),\n    ) -> None:\n        ok = False\n        if (\n            credentials is not None\n            and credentials.scheme.lower() == \"bearer\"\n            and credentials.credentials\n        ):\n            try:\n                result = verify_token(credentials.credentials)\n                if isinstance(result, Awaitable):  # tolerate async verifiers\n                    result = await result\n                ok = bool(result)\n            except Exception:\n                logger.exception(\"token verification error\")\n                ok = False\n        if not ok:\n            raise HTTPException(\n                status_code=status.HTTP_401_UNAUTHORIZED,\n                detail=\"Unauthorized\",\n                headers={\"WWW-Authenticate\": \"Bearer\"},\n            )\n\n    graph = _build_graph(model, hotel_api)\n\n    agent = LangGraphAgent(\n        name=\"hotel_search\",\n        description=\"Hotel search assistant\",\n        graph=graph,\n        emit_raw_events=False,  # default True duplicates every event on the wire\n    )\n\n    app = FastAPI(title=\"Hotel Search Agent\")\n    add_langgraph_fastapi_endpoint(\n        app,\n        agent,\n        path=\"/agent\",\n        dependencies=[Depends(require_auth)],\n    )\n    return app\n",
+ "score": 1.0,
+ "house": null
+}

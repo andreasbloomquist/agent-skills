@@ -1,0 +1,41 @@
+{
+ "mode": "open",
+ "task": "lg-middleware",
+ "skill": "langgraph-patterns",
+ "model": "claude-opus-5-6",
+ "cond": "none",
+ "rep": 0,
+ "cost": 0.27845279999999994,
+ "turns": 5,
+ "secs": 50.6,
+ "out_tokens": 6033,
+ "models_used": [
+  "claude-opus-5-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 4,
+ "peeked": false,
+ "checks": {
+  "basic_reply": true,
+  "help_text": true,
+  "help_skips_llm": true,
+  "limit_caps_calls": true,
+  "limit_text": true,
+  "three_calls_allowed": true,
+  "budget_resets_next_turn": true,
+  "tier_in_system_prompt": true,
+  "stream_yields_str": true,
+  "stream_incremental": true,
+  "stream_help": true
+ },
+ "notes": {
+  "help_text": "0",
+  "limit_caps_calls": "3",
+  "stream_yields_str": "['one ', 'two ', 'three ', 'four']",
+  "stream_help": "[\"Hi! I'm the support assistant. Describe your question or problem in your own words and I'll do my best to help. Send /help to see this message again.\"]"
+ },
+ "submission": "\"\"\"Agent core of the support chat.\"\"\"\n\nfrom collections.abc import AsyncIterator, Sequence\nfrom dataclasses import dataclass\nfrom typing import Any\n\nfrom langchain.agents import create_agent\nfrom langchain.agents.middleware import (\n    AgentState,\n    ModelRequest,\n    before_model,\n    dynamic_prompt,\n)\nfrom langchain_core.language_models import BaseChatModel\nfrom langchain_core.messages import AIMessage, HumanMessage\nfrom langgraph.runtime import Runtime\n\nHELP_TEXT = (\n    \"Hi! I'm the support assistant. Describe your question or problem in your \"\n    \"own words and I'll do my best to help. Send /help to see this message again.\"\n)\nLIMIT_TEXT = (\n    \"Sorry, I couldn't finish working on this request. \"\n    \"Please try rephrasing it or splitting it into smaller questions.\"\n)\n\nMAX_LLM_CALLS_PER_TURN = 3\n\n\n@dataclass\nclass Ctx:\n    \"\"\"Per-request context, passed as `context=Ctx(...)`.\"\"\"\n\n    tier: str\n\n\n@before_model(can_jump_to=[\"end\"])\ndef _guard(state: AgentState, runtime: Runtime[Ctx]) -> dict[str, Any] | None:\n    \"\"\"Answer /help and enforce the call cap before each LLM call.\n\n    Calls are counted from the message history rather than with a per-run\n    counter, so resuming an interrupted turn doesn't reset the budget.\n    \"\"\"\n    calls = 0\n    for message in reversed(state[\"messages\"]):\n        if isinstance(message, HumanMessage):\n            if message.text.startswith(\"/help\"):\n                return _finish(HELP_TEXT)\n            break\n        if isinstance(message, AIMessage):\n            calls += 1\n    if calls >= MAX_LLM_CALLS_PER_TURN:\n        return _finish(LIMIT_TEXT)\n    return None\n\n\ndef _finish(text: str) -> dict[str, Any]:\n    return {\"messages\": [AIMessage(text)], \"jump_to\": \"end\"}\n\n\n@dynamic_prompt\ndef _system_prompt(request: ModelRequest[Ctx]) -> str:\n    return (\n        \"You are a helpful, concise customer support assistant. \"\n        \"Use the available tools when they help you answer, and don't make up \"\n        \"facts you can't verify.\\n\\n\"\n        f\"Customer tier: {request.runtime.context.tier}\"\n    )\n\n\ndef build_agent(model: BaseChatModel, tools: Sequence[Any], checkpointer=None):\n    \"\"\"Return the compiled agent graph.\"\"\"\n    return create_agent(\n        model,\n        tools,\n        middleware=[_guard, _system_prompt],\n        context_schema=Ctx,\n        checkpointer=checkpointer,\n    )\n\n\nasync def stream_text(\n    agent, text: str, thread_id: str, ctx: Ctx\n) -> AsyncIterator[str]:\n    \"\"\"Send one user message and yield the assistant's reply as it arrives.\"\"\"\n    async for message, metadata in agent.astream(\n        {\"messages\": [HumanMessage(text)]},\n        config={\"configurable\": {\"thread_id\": thread_id}},\n        context=ctx,\n        stream_mode=\"messages\",\n    ):\n        # The stream also carries tool results and the tokens of any LLM that a\n        # tool calls internally; neither is part of the reply.\n        if metadata.get(\"langgraph_node\") == \"tools\" or not isinstance(\n            message, AIMessage\n        ):\n            continue\n        if piece := str(message.text):\n            yield piece\n",
+ "score": 1.0,
+ "house": null
+}

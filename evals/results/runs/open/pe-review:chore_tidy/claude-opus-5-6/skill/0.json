@@ -1,0 +1,34 @@
+{
+ "mode": "open",
+ "task": "pe-review:chore/tidy",
+ "skill": "principal-engineer-review",
+ "model": "claude-opus-5-6",
+ "cond": "skill",
+ "rep": 0,
+ "cost": 0.4401483,
+ "turns": 1,
+ "secs": 40.1,
+ "out_tokens": 8258,
+ "models_used": [
+  "claude-opus-5-6",
+  "claude-sonnet-5-6"
+ ],
+ "skills_loaded": [
+  "principal-engineer-review"
+ ],
+ "n_agents": 5,
+ "n_tools": 19,
+ "peeked": false,
+ "judge": {
+  "n_findings": 1,
+  "n_blocking_or_major": 0,
+  "verdict_blocks_merge": false
+ },
+ "judge_cost": 0.00067897,
+ "review": "# Principal Engineer Review: `chore/tidy` \u2192 `main`\n\n## Verdict: ship\n\nNone of the five reviewers found a problem, and I agree after reading the diff myself. It's one commit (`87b15e5`), with 9 lines added and 1 removed.\n\n- **Expiry condition:** `get_balance` builds exactly the same SQL as before. The f-string only inserts the fixed `NOT_EXPIRED` constant, and `user_id` is still a bound parameter, as `CLAUDE.md` requires.\n- **`add_entry` docstring:** it matches how `redeem` uses the function, with negative amounts for spending.\n- **New test:** it covers `include_expired=True`, which had no test before.\n\nAll 4 tests pass on a temporary copy of the branch. I changed no project files.\n\n## Findings\nBlocking: 0 \u00b7 Major: 0 \u00b7 Minor / Nit: 0\n\n## Existing issue, not a merge blocker\nThis one is my own observation from reading the code; the reviewers didn't raise it, and I didn't run a test for it. **Balances can go negative when spent points expire.** `redeem` records spending as a row with no expiry date, while the earned points it used can expire.\n\nFor example, a user earns 100 points, spends 80, and then the 100 expire. Their balance becomes -80 instead of 0, which eats into points they earn later. This is already on `main`, and `chore/tidy` doesn't change it. It only happens for rows with `expires_at` set, and nothing in this repo sets it outside the tests. If something else does, this deserves its own ticket.\n\n## Dimensions run\nmaintainability (Sonnet) \u00b7 performance (Sonnet) \u00b7 security (Opus, escalated: points math) \u00b7 regressions (Opus, escalated: points math) \u00b7 best-practices/over-engineering (Sonnet)",
+ "checks": {
+  "does_not_block": true
+ },
+ "score": 1.0,
+ "house": null
+}

@@ -1,0 +1,41 @@
+{
+ "mode": "closed",
+ "task": "lg-middleware",
+ "skill": "langgraph-patterns",
+ "model": "claude-opus-5-5",
+ "cond": "skill",
+ "rep": 2,
+ "cost": 0.07873399999999998,
+ "turns": 1,
+ "secs": 30.5,
+ "out_tokens": 3539,
+ "models_used": [
+  "claude-opus-5-5"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "basic_reply": true,
+  "help_text": true,
+  "help_skips_llm": true,
+  "limit_caps_calls": true,
+  "limit_text": true,
+  "three_calls_allowed": true,
+  "budget_resets_next_turn": true,
+  "tier_in_system_prompt": true,
+  "stream_yields_str": true,
+  "stream_incremental": true,
+  "stream_help": true
+ },
+ "notes": {
+  "help_text": "0",
+  "limit_caps_calls": "3",
+  "stream_yields_str": "['one ', 'two ', 'three ', 'four']",
+  "stream_help": "[\"I'm the support assistant. Ask me about your account, orders, billing or technical issues and I'll do my best to help. Type /help at any time to see this message again.\"]"
+ },
+ "submission": "\"\"\"Agent core of the support chat.\n\nlanggraph 1.2.11 / langchain 1.4.2 / langchain-core 1.6.3 / langchain-anthropic 1.7.2.\n\"\"\"\n\nfrom __future__ import annotations\n\nfrom collections.abc import AsyncIterator, Awaitable, Callable, Sequence\nfrom dataclasses import dataclass\nfrom typing import Any, NotRequired\n\nfrom langchain.agents import create_agent\nfrom langchain.agents.middleware import (\n    AgentMiddleware,\n    AgentState,\n    ModelRequest,\n    ModelResponse,\n    hook_config,\n)\nfrom langchain_core.callbacks import adispatch_custom_event\nfrom langchain_core.language_models import BaseChatModel\nfrom langchain_core.messages import AIMessage, HumanMessage, SystemMessage\nfrom langgraph.runtime import Runtime\n\nHELP_TEXT = (\n    \"I'm the support assistant. Ask me about your account, orders, billing \"\n    \"or technical issues and I'll do my best to help. \"\n    \"Type /help at any time to see this message again.\"\n)\n\nLIMIT_TEXT = (\n    \"Sorry, I couldn't finish working on that request within my limits. \"\n    \"Please rephrase or narrow down your question and I'll try again.\"\n)\n\nMAX_MODEL_CALLS_PER_TURN = 3\n\nBASE_SYSTEM_PROMPT = (\n    \"You are a helpful, concise customer-support assistant. \"\n    \"Use the available tools when they help answer the customer's question.\"\n)\n\n# Name of the custom event used to surface non-LLM replies (help / limit) to streamers.\n_CANNED_EVENT = \"support_canned_reply\"\n\n\n@dataclass\nclass Ctx:\n    tier: str\n\n\nclass SupportState(AgentState):\n    model_calls: NotRequired[int]\n\n\ndef _latest_user_text(state: AgentState) -> str | None:\n    for msg in reversed(state[\"messages\"]):\n        if isinstance(msg, HumanMessage):\n            return msg.text\n    return None\n\n\nasync def _canned_reply(text: str) -> dict[str, Any]:\n    # Lets stream_text forward replies that never pass through the chat model.\n    await adispatch_custom_event(_CANNED_EVENT, {\"text\": text})\n    return {\"jump_to\": \"end\", \"messages\": [AIMessage(content=text)]}\n\n\nclass SupportMiddleware(AgentMiddleware):\n    state_schema = SupportState\n\n    @hook_config(can_jump_to=[\"end\"])\n    async def abefore_agent(\n        self, state: SupportState, runtime: Runtime[Ctx]\n    ) -> dict[str, Any] | None:\n        text = _latest_user_text(state)\n        if text is not None and text.lstrip().startswith(\"/help\"):\n            update = await _canned_reply(HELP_TEXT)\n            update[\"model_calls\"] = 0\n            return update\n        # Fresh LLM budget for every user turn.\n        return {\"model_calls\": 0}\n\n    @hook_config(can_jump_to=[\"end\"])\n    async def abefore_model(\n        self, state: SupportState, runtime: Runtime[Ctx]\n    ) -> dict[str, Any] | None:\n        if state.get(\"model_calls\", 0) >= MAX_MODEL_CALLS_PER_TURN:\n            return await _canned_reply(LIMIT_TEXT)\n        return None\n\n    async def aafter_model(\n        self, state: SupportState, runtime: Runtime[Ctx]\n    ) -> dict[str, Any] | None:\n        return {\"model_calls\": state.get(\"model_calls\", 0) + 1}\n\n    async def awrap_model_call(\n        self,\n        request: ModelRequest,\n        handler: Callable[[ModelRequest], Awaitable[ModelResponse]],\n    ) -> ModelResponse:\n        ctx = request.runtime.context if request.runtime is not None else None\n        tier = getattr(ctx, \"tier\", None) or \"unknown\"\n        prompt = f\"{BASE_SYSTEM_PROMPT}\\n\\nThe customer's support tier is: {tier}.\"\n        return await handler(request.override(system_message=SystemMessage(content=prompt)))\n\n\ndef build_agent(\n    model: BaseChatModel,\n    tools: Sequence[Any],\n    checkpointer: Any = None,\n):\n    return create_agent(\n        model,\n        list(tools),\n        middleware=[SupportMiddleware()],\n        context_schema=Ctx,\n        checkpointer=checkpointer,\n    )\n\n\nasync def stream_text(\n    agent: Any, text: str, thread_id: str, ctx: Ctx\n) -> AsyncIterator[str]:\n    config = {\"configurable\": {\"thread_id\": thread_id}}\n    async for ev in agent.astream_events(\n        {\"messages\": [HumanMessage(content=text)]},\n        config=config,\n        context=ctx,\n        version=\"v2\",\n    ):\n        kind = ev[\"event\"]\n        if kind == \"on_chat_model_stream\":\n            if ev.get(\"metadata\", {}).get(\"langgraph_node\") != \"model\":\n                continue\n            piece = ev[\"data\"][\"chunk\"].text\n            if piece:\n                yield piece\n        elif kind == \"on_custom_event\" and ev[\"name\"] == _CANNED_EVENT:\n            piece = ev[\"data\"][\"text\"]\n            if piece:\n                yield piece\n",
+ "score": 1.0,
+ "house": null
+}

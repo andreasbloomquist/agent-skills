@@ -1,0 +1,74 @@
+[
+ {
+  "skill": "chat-ui-patterns",
+  "claim": "abortRun(): onRunErrorEvent fires with code 'abort'",
+  "status": "PASS",
+  "detail": "error:abort,finalized | runAgent resolved"
+ },
+ {
+  "skill": "chat-ui-patterns",
+  "claim": "abortRun(): runAgent() resolves, does not reject",
+  "status": "PASS",
+  "detail": "resolved"
+ },
+ {
+  "skill": "chat-ui-patterns",
+  "claim": "partial assistant message stays in agent.messages and is re-sent next run",
+  "status": "PASS",
+  "detail": "[{\"id\":\"u1\",\"role\":\"user\",\"content\":\"hi\"},{\"id\":\"a1\",\"role\":\"assistant\",\"content\":\"par\"}]"
+ },
+ {
+  "skill": "chat-ui-patterns",
+  "claim": "textMessageBuffer in onTextMessageContentEvent includes the current delta (render it directly)",
+  "status": "FAIL",
+  "detail": "[\"\",\"a\",\"ab\"]"
+ },
+ {
+  "skill": "chat-ui-patterns",
+  "claim": "assistant message is pushed to agent.messages on TEXT_MESSAGE_START",
+  "status": "PASS",
+  "detail": ""
+ },
+ {
+  "skill": "chat-ui-patterns",
+  "claim": "onRunFinishedEvent: outcome is a string, pendingToolCallIds is top-level",
+  "status": "PASS",
+  "detail": "{\"outcome\":\"success\",\"pendingToolCallIds\":[\"tc\"]}"
+ },
+ {
+  "skill": "chat-ui-patterns",
+  "claim": "HTTP 500 reaches onRunFailed",
+  "status": "PASS",
+  "detail": "failed | runAgent rejected: HTTP 500: nope"
+ },
+ {
+  "skill": "chat-ui-patterns",
+  "claim": "runAgent() without .catch is safe on HTTP error (worked example uses `void agent.runAgent()`)",
+  "status": "FAIL",
+  "detail": "rejected: HTTP 500: nope"
+ },
+ {
+  "skill": "chat-ui-patterns",
+  "claim": "onMessagesChanged fires per token while streaming",
+  "status": "PASS",
+  "detail": "fired 4x"
+ },
+ {
+  "skill": "ag-ui-protocol",
+  "claim": "client re-sends entire history each run",
+  "status": "PASS",
+  "detail": "u1,a1,u2"
+ },
+ {
+  "skill": "ag-ui-protocol",
+  "claim": "CUSTOM payload arrives via onCustomEvent as event.value",
+  "status": "PASS",
+  "detail": "{\"rows\":[1]}"
+ },
+ {
+  "skill": "ag-ui-protocol",
+  "claim": "client EventType has 31 members",
+  "status": "PASS",
+  "detail": "31"
+ }
+]

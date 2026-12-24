@@ -1,0 +1,40 @@
+{
+ "mode": "closed",
+ "task": "agui-server",
+ "skill": "ag-ui-protocol",
+ "model": "claude-opus-5-6",
+ "cond": "skill",
+ "rep": 0,
+ "cost": 0.1254736,
+ "turns": 1,
+ "secs": 46.8,
+ "out_tokens": 5884,
+ "models_used": [
+  "claude-opus-5-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "auth_401": true,
+  "auth_ok": true,
+  "panel_event_full_rows": true,
+  "llm_sees_short_summary": true,
+  "assistant_text_streams": true,
+  "run_finishes": true,
+  "no_raw_events": true,
+  "rows_cross_wire_once": true,
+  "search_failure_panel": true,
+  "search_failure_continues": true,
+  "no_internal_detail": true,
+  "thread_continues": true
+ },
+ "notes": {
+  "panel_event_full_rows": "[200, 12306, 1, ['RUN_STARTED', 'TOOL_CALL_START', 'TOOL_CALL_END', 'CUSTOM', 'TOOL_CALL_RESULT', 'TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_END', 'MESSAGES_SNAPSHOT', 'RUN_FINISHED']]",
+  "thread_continues": "['one', 'two']"
+ },
+ "submission": "\"\"\"FastAPI backend serving a hotel-search agent over the AG-UI protocol.\"\"\"\n\nimport logging\nfrom collections.abc import AsyncIterator, Callable\nfrom contextlib import aclosing\nfrom typing import Any\n\nfrom ag_ui.core import EventType, RunAgentInput, RunErrorEvent\nfrom ag_ui_langgraph import LangGraphAgent, add_langgraph_fastapi_endpoint\nfrom fastapi import Depends, FastAPI, HTTPException, Request\nfrom langchain.agents import create_agent\nfrom langchain_core.callbacks import adispatch_custom_event\nfrom langchain_core.tools import tool\nfrom langgraph.checkpoint.memory import InMemorySaver\n\nlogger = logging.getLogger(__name__)\n\nHOTEL_RESULTS_EVENT = \"hotel_results\"\nSEARCH_FAILED_CODE = \"search_failed\"\nMAX_SUMMARY_CHARS = 450\n\nSYSTEM_PROMPT = (\n    \"You are a hotel-search assistant. Use the search_hotels tool to look up \"\n    \"hotels in a city. The full results are shown to the user in a results \"\n    \"panel next to the chat, so do not list them all; you only see a short \"\n    \"summary of them. Never invent hotels or details that are not in the \"\n    \"summary. If a search fails, apologise briefly and offer to try again.\"\n)\n\n# Frames the React app has no use for. State snapshots only repeat the chat\n# history after every node, and steps expose internal graph node names.\n# MESSAGES_SNAPSHOT is deliberately kept: the client re-sends its history on\n# each run and the adapter dedupes it by message id, so the client needs the\n# checkpoint's ids. It carries only tool summaries, never the hotel rows.\nDROPPED_EVENTS = frozenset(\n    {\n        EventType.RAW,\n        EventType.STATE_SNAPSHOT,\n        EventType.STATE_DELTA,\n        EventType.STEP_STARTED,\n        EventType.STEP_FINISHED,\n    }\n)\n\n\ndef _generic_run_error() -> RunErrorEvent:\n    return RunErrorEvent(\n        type=EventType.RUN_ERROR,\n        message=\"Something went wrong. Please try again.\",\n        code=\"internal_error\",\n    )\n\n\nclass LeanLangGraphAgent(LangGraphAgent):\n    \"\"\"Drops frames the client doesn't need and hides internal error details.\"\"\"\n\n    def __init__(self, *, name: str, graph: Any):\n        # emit_raw_events defaults to True, which would mirror every LangGraph\n        # event (including the hotel rows) onto the wire a second time.\n        super().__init__(name=name, graph=graph, emit_raw_events=False)\n\n    def clone(self) -> \"LeanLangGraphAgent\":\n        # The endpoint clones the agent per request; keep this subclass.\n        return LeanLangGraphAgent(name=self.name, graph=self.graph)\n\n    async def run(self, input: RunAgentInput) -> AsyncIterator[Any]:\n        try:\n            async with aclosing(super().run(input)) as events:\n                async for event in events:\n                    if event.type in DROPPED_EVENTS:\n                        continue\n                    if event.type == EventType.RUN_ERROR:\n                        logger.error(\"Agent run failed: %s\", event.message)\n                        yield _generic_run_error()\n                        return\n                    yield event\n        except Exception:\n            logger.exception(\"Agent run failed\")\n            yield _generic_run_error()\n\n\ndef _summarize(city: str, hotels: list[dict]) -> str:\n    \"\"\"Build the short text the LLM sees in place of the full rows.\"\"\"\n    city = city[:80]\n    if not hotels:\n        return f\"No hotels found in {city}.\"\n\n    summary = f\"Found {len(hotels)} hotels in {city}. All are shown in the results panel.\"\n    names = [\n        str(hotel[\"name\"])[:60]\n        for hotel in hotels[:5]\n        if isinstance(hotel, dict) and hotel.get(\"name\")\n    ]\n    if names:\n        summary += \" First results: \" + \"; \".join(names) + \".\"\n    return summary[:MAX_SUMMARY_CHARS]\n\n\ndef _make_search_tool(hotel_api: Any):\n    @tool\n    async def search_hotels(city: str) -> str:\n        \"\"\"Search for hotels in a city. Full results appear in the user's results panel.\"\"\"\n        try:\n            hotels = await hotel_api.search(city)\n        except Exception:\n            # Return normally instead of raising, so that the model can reply\n            # and the client still gets a result for this tool call.\n            logger.exception(\"Hotel search failed\")\n            await adispatch_custom_event(\n                HOTEL_RESULTS_EVENT,\n                {\"city\": city, \"hotels\": [], \"error\": SEARCH_FAILED_CODE},\n            )\n            return (\n                f\"The hotel search for {city[:80]} failed because the service is \"\n                \"temporarily unavailable. No results are shown.\"\n            )\n\n        # The rows go straight to the browser. They stay out of the tool result\n        # and graph state, so they cross the wire once and never reach the LLM.\n        await adispatch_custom_event(\n            HOTEL_RESULTS_EVENT, {\"city\": city, \"hotels\": hotels}\n        )\n        return _summarize(city, hotels)\n\n    return search_hotels\n\n\ndef create_app(\n    model: Any, hotel_api: Any, verify_token: Callable[[str], bool]\n) -> FastAPI:\n    def require_token(request: Request) -> None:\n        scheme, _, token = request.headers.get(\"Authorization\", \"\").partition(\" \")\n        token = token.strip()\n        if scheme.lower() != \"bearer\" or not token or not verify_token(token):\n            raise HTTPException(\n                status_code=401,\n                detail=\"Invalid or missing bearer token\",\n                headers={\"WWW-Authenticate\": \"Bearer\"},\n            )\n\n    graph = create_agent(\n        model=model,\n        tools=[_make_search_tool(hotel_api)],\n        system_prompt=SYSTEM_PROMPT,\n        # Keeps conversations per threadId in this process's memory. Use a\n        # shared checkpointer (e.g. Postgres) to survive restarts or to run\n        # more than one worker.\n        checkpointer=InMemorySaver(),\n    )\n\n    app = FastAPI(title=\"Hotel search agent\")\n    add_langgraph_fastapi_endpoint(\n        app,\n        LeanLangGraphAgent(name=\"hotel_search\", graph=graph),\n        path=\"/agent\",\n        dependencies=[Depends(require_token)],\n    )\n    return app\n",
+ "score": 1.0,
+ "house": null
+}

@@ -1,0 +1,52 @@
+{
+ "mode": "closed",
+ "task": "chat-store",
+ "skill": "chat-ui-patterns",
+ "model": "claude-sonnet-4-6",
+ "cond": "none",
+ "rep": 1,
+ "cost": 0.16100430000000002,
+ "turns": 1,
+ "secs": 122.5,
+ "out_tokens": 10092,
+ "models_used": [
+  "claude-sonnet-4-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "send_shows_user_message": false,
+  "status_running": false,
+  "draft_is_all_text_so_far": false,
+  "commit_on_end": false,
+  "status_idle_after": false,
+  "tool_running_until_result": false,
+  "tool_done_on_result": false,
+  "stop_status": false,
+  "stop_cancels_request": false,
+  "stop_discards_partial": false,
+  "partial_not_resent": false,
+  "http_error_status": false,
+  "send_never_rejects": false,
+  "retry_no_duplicate": false,
+  "retry_recovers": false,
+  "server_error_status": false,
+  "error_midstream_retry_clean": false,
+  "send_noop_while_running": false,
+  "stable_snapshot": false,
+  "new_snapshot_on_change": false
+ },
+ "notes": {
+  "send_shows_user_message": "Error: no request 0",
+  "tool_running_until_result": "Error: no request 0",
+  "stop_status": "Error: no request 0",
+  "http_error_status": "Error: no request 1",
+  "server_error_status": "Error: no request 0",
+  "send_noop_while_running": "Error: no request 0"
+ },
+ "submission": "import { HttpAgent, EventType } from \"@ag-ui/client\";\nimport type { BaseEvent, Message } from \"@ag-ui/client\";\n\nexport type ChatState = {\n  status: \"idle\" | \"running\" | \"stopped\" | \"error\";\n  messages: { id: string; role: \"user\" | \"assistant\"; text: string }[];\n  draft: { id: string; text: string } | null;\n  tools: Record<string, { name: string; status: \"running\" | \"done\" }>;\n};\n\nexport function createChatStore(opts: {\n  url: string;\n  threadId: string;\n  fetch: typeof fetch;\n}): {\n  getState(): ChatState;\n  subscribe(listener: () => void): () => void;\n  send(text: string): Promise<void>;\n  stop(): void;\n  retry(): Promise<void>;\n} {\n  let state: ChatState = {\n    status: \"idle\",\n    messages: [],\n    draft: null,\n    tools: {},\n  };\n\n  const listeners = new Set<() => void>();\n  let activeSub: { unsubscribe(): void } | null = null;\n\n  const agent = new HttpAgent({ url: opts.url, fetchFn: opts.fetch });\n\n  function setState(next: ChatState): void {\n    state = next;\n    listeners.forEach((l) => l());\n  }\n\n  function getState(): ChatState {\n    return state;\n  }\n\n  function subscribe(listener: () => void): () => void {\n    listeners.add(listener);\n    return () => {\n      listeners.delete(listener);\n    };\n  }\n\n  function toAgMessages(msgs: ChatState[\"messages\"]): Message[] {\n    return msgs.map((m) => ({\n      id: m.id,\n      role: m.role,\n      content: [{ type: \"text\" as const, text: m.text }],\n    }));\n  }\n\n  function handleEvent(event: BaseEvent): void {\n    switch (event.type) {\n      case EventType.TEXT_MESSAGE_START: {\n        const e = event as BaseEvent & { messageId: string };\n        setState({ ...state, draft: { id: e.messageId, text: \"\" } });\n        break;\n      }\n      case EventType.TEXT_MESSAGE_CONTENT: {\n        const e = event as BaseEvent & { messageId: string; delta: string };\n        if (!state.draft) break;\n        setState({\n          ...state,\n          draft: { id: state.draft.id, text: state.draft.text + e.delta },\n        });\n        break;\n      }\n      case EventType.TEXT_MESSAGE_END: {\n        if (!state.draft) break;\n        setState({\n          ...state,\n          messages: [\n            ...state.messages,\n            { id: state.draft.id, role: \"assistant\", text: state.draft.text },\n          ],\n          draft: null,\n        });\n        break;\n      }\n      case EventType.TOOL_CALL_START: {\n        const e = event as BaseEvent & { toolCallId: string; toolName: string };\n        setState({\n          ...state,\n          tools: {\n            ...state.tools,\n            [e.toolCallId]: { name: e.toolName, status: \"running\" },\n          },\n        });\n        break;\n      }\n      case EventType.TOOL_CALL_END: {\n        const e = event as BaseEvent & { toolCallId: string };\n        const tool = state.tools[e.toolCallId];\n        if (!tool) break;\n        setState({\n          ...state,\n          tools: {\n            ...state.tools,\n            [e.toolCallId]: { ...tool, status: \"done\" },\n          },\n        });\n        break;\n      }\n      case EventType.RUN_FINISHED: {\n        setState({ ...state, status: \"idle\", draft: null });\n        break;\n      }\n      case EventType.RUN_ERROR: {\n        setState({ ...state, status: \"error\", draft: null });\n        break;\n      }\n    }\n  }\n\n  function runWith(messages: Message[]): void {\n    activeSub?.unsubscribe();\n    activeSub = null;\n\n    setState({ ...state, status: \"running\", draft: null, tools: {} });\n\n    activeSub = agent\n      .runAgent({\n        threadId: opts.threadId,\n        runId: crypto.randomUUID(),\n        messages,\n      })\n      .subscribe({\n        next: handleEvent,\n        error: () => {\n          // Guard against overwriting \"stopped\" if stop() raced with an error.\n          if (state.status === \"running\") {\n            setState({ ...state, status: \"error\", draft: null });\n          }\n          activeSub = null;\n        },\n        complete: () => {\n          activeSub = null;\n        },\n      });\n  }\n\n  async function send(text: string): Promise<void> {\n    if (state.status === \"running\") return;\n    const userMsg = { id: crypto.randomUUID(), role: \"user\" as const, text };\n    const nextMessages = [...state.messages, userMsg];\n    setState({ ...state, messages: nextMessages });\n    try {\n      runWith(toAgMessages(nextMessages));\n    } catch {\n      setState({ ...state, status: \"error\" });\n    }\n  }\n\n  function stop(): void {\n    if (state.status !== \"running\") return;\n    activeSub?.unsubscribe();\n    activeSub = null;\n    setState({ ...state, status: \"stopped\", draft: null });\n  }\n\n  async function retry(): Promise<void> {\n    if (state.status !== \"error\") return;\n    try {\n      runWith(toAgMessages(state.messages));\n    } catch {\n      setState({ ...state, status: \"error\" });\n    }\n  }\n\n  return { getState, subscribe, send, stop, retry };\n}\n",
+ "score": 0.0,
+ "house": null
+}

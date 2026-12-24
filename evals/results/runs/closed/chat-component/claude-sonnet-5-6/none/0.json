@@ -1,0 +1,49 @@
+{
+ "mode": "closed",
+ "task": "chat-component",
+ "skill": "chat-ui-patterns",
+ "model": "claude-sonnet-5-6",
+ "cond": "none",
+ "rep": 0,
+ "cost": 0.0888679,
+ "turns": 1,
+ "secs": 53.5,
+ "out_tokens": 8563,
+ "models_used": [
+  "claude-sonnet-5-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "enter_sends": true,
+  "composer_cleared": true,
+  "streams_live": true,
+  "reply_shown_once": true,
+  "ime_enter_does_not_send": true,
+  "shift_enter_newline": true,
+  "running_shows_stop": true,
+  "running_composer_editable": true,
+  "running_enter_noop": true,
+  "stop_cancels": true,
+  "stop_shows_stopped_not_error": true,
+  "focus_not_lost": true,
+  "http_error_shown": true,
+  "retry_no_duplicate": true,
+  "no_unhandled_rejection": true,
+  "server_error_shown": true,
+  "follows_at_bottom": true,
+  "stays_when_scrolled_up": true,
+  "reply_announced_once_in_full": true,
+  "no_partial_announcements": true
+ },
+ "notes": {
+  "stop_cancels": "{\"f1\":true,\"f2\":true}",
+  "follows_at_bottom": "{\"gap\":-200,\"top\":100}",
+  "reply_announced_once_in_full": "[\"alpha beta gamma delta\"]"
+ },
+ "submission": "import { useEffect, useLayoutEffect, useRef, useState } from \"react\";\nimport type { CSSProperties, JSX, KeyboardEvent, MouseEvent } from \"react\";\nimport type { HttpAgent } from \"@ag-ui/client\";\n\ntype Message = HttpAgent[\"messages\"][number];\ntype Status = \"idle\" | \"running\" | \"stopped\" | \"failed\";\n\nconst visuallyHidden: CSSProperties = {\n  position: \"absolute\",\n  width: 1,\n  height: 1,\n  margin: -1,\n  overflow: \"hidden\",\n  clipPath: \"inset(50%)\",\n  whiteSpace: \"nowrap\",\n};\n\nfunction textOf(message: Message): string {\n  if (message.role !== \"user\" && message.role !== \"assistant\") return \"\";\n  const { content } = message;\n  if (typeof content === \"string\") return content;\n  return content?.map((part) => (part.type === \"text\" ? part.text : \"\")).join(\"\") ?? \"\";\n}\n\nexport function Chat({ agent }: { agent: HttpAgent }): JSX.Element {\n  const [messages, setMessages] = useState<Message[]>(() => [...agent.messages]);\n  const [status, setStatus] = useState<Status>(\"idle\");\n  const [draft, setDraft] = useState(\"\");\n  const [announcement, setAnnouncement] = useState({ id: 0, text: \"\" });\n\n  const runRef = useRef<{ stopped: boolean } | null>(null);\n  const retryRef = useRef<{ messages: Message[]; state: HttpAgent[\"state\"] } | null>(null);\n  const scrollerRef = useRef<HTMLDivElement>(null);\n  const textareaRef = useRef<HTMLTextAreaElement>(null);\n  const followRef = useRef(true);\n  const lastTopRef = useRef(0);\n\n  const running = status === \"running\";\n\n  useEffect(() => {\n    setMessages([...agent.messages]);\n    setStatus(\"idle\");\n    setAnnouncement({ id: 0, text: \"\" });\n    followRef.current = true;\n    return () => {\n      if (runRef.current) agent.abortRun();\n      runRef.current = null;\n      retryRef.current = null;\n    };\n  }, [agent]);\n\n  useLayoutEffect(() => {\n    const el = scrollerRef.current;\n    if (!el || !followRef.current) return;\n    el.scrollTop = el.scrollHeight;\n    lastTopRef.current = el.scrollTop;\n  }, [messages]);\n\n  function handleScroll() {\n    const el = scrollerRef.current;\n    if (!el) return;\n    if (el.scrollHeight - el.scrollTop - el.clientHeight <= 8) {\n      followRef.current = true;\n    } else if (el.scrollTop < lastTopRef.current) {\n      // Only an upward move stops following. New text arriving before the\n      // scroll event fires must not look like the user scrolling away.\n      followRef.current = false;\n    }\n    lastTopRef.current = el.scrollTop;\n  }\n\n  async function run() {\n    const turn = { stopped: false };\n    runRef.current = turn;\n    const before = structuredClone(agent.messages);\n    retryRef.current = { messages: before, state: structuredClone(agent.state) };\n\n    let failed = false;\n    let finished = false;\n    const ended = new Set<string>();\n\n    followRef.current = true;\n    setMessages([...agent.messages]);\n    setStatus(\"running\");\n    setAnnouncement(({ id }) => ({ id, text: \"\" }));\n\n    try {\n      await agent.runAgent(\n        {},\n        {\n          onMessagesChanged: ({ messages }) => {\n            if (runRef.current === turn) setMessages([...messages]);\n          },\n          onTextMessageEndEvent: ({ event }) => {\n            ended.add(event.messageId);\n          },\n          onRunFinishedEvent: () => {\n            finished = true;\n          },\n          onRunErrorEvent: () => {\n            failed = true;\n          },\n          onRunFailed: () => {\n            failed = true;\n          },\n        },\n      );\n    } catch {\n      failed = true;\n    }\n\n    if (runRef.current !== turn) return;\n    runRef.current = null;\n\n    // A stream that closes without finishing the run also counts as a failure.\n    const outcome: Status =\n      finished && !failed ? \"idle\" : turn.stopped ? \"stopped\" : \"failed\";\n\n    const known = new Set(before.map((m) => m.id));\n    const replies = agent.messages\n      .filter(\n        (m) =>\n          m.role === \"assistant\" &&\n          !known.has(m.id) &&\n          (outcome === \"idle\" || ended.has(m.id)),\n      )\n      .map(textOf)\n      .filter(Boolean)\n      .join(\"\\n\\n\");\n\n    setMessages([...agent.messages]);\n    setStatus(outcome);\n    setAnnouncement(({ id }) => ({ id: id + 1, text: replies }));\n  }\n\n  function send() {\n    if (runRef.current || !draft.trim()) return;\n    agent.addMessage({ id: crypto.randomUUID(), role: \"user\", content: draft });\n    setDraft(\"\");\n    void run();\n  }\n\n  function stop() {\n    if (!runRef.current) return;\n    runRef.current.stopped = true;\n    agent.abortRun();\n  }\n\n  function retry() {\n    const snapshot = retryRef.current;\n    if (runRef.current || !snapshot) return;\n    agent.setMessages(structuredClone(snapshot.messages));\n    agent.setState(structuredClone(snapshot.state));\n    textareaRef.current?.focus();\n    void run();\n  }\n\n  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {\n    if (event.key !== \"Enter\" || event.shiftKey) return;\n    // Enter that confirms an IME conversion must not send. Safari reports it\n    // only through keyCode 229.\n    if (event.nativeEvent.isComposing || event.keyCode === 229) return;\n    event.preventDefault();\n    if (!event.repeat) send();\n  }\n\n  function handleButtonClick(event: MouseEvent<HTMLButtonElement>) {\n    // The second click of a double-click on Send must not stop the reply.\n    if (event.detail > 1) return;\n    if (running) stop();\n    else send();\n    textareaRef.current?.focus();\n  }\n\n  return (\n    <div style={{ display: \"flex\", flexDirection: \"column\", height: \"100%\", maxHeight: \"100dvh\" }}>\n      <div\n        ref={scrollerRef}\n        data-testid=\"scroller\"\n        role=\"region\"\n        aria-label=\"Messages\"\n        tabIndex={0}\n        onScroll={handleScroll}\n        style={{ flex: 1, minHeight: 0, overflowY: \"auto\" }}\n      >\n        <ul style={{ listStyle: \"none\", margin: 0, padding: 8 }}>\n          {messages.map((message) => {\n            const text = textOf(message);\n            if (!text) return null;\n            const mine = message.role === \"user\";\n            return (\n              <li\n                key={message.id}\n                style={{\n                  width: \"fit-content\",\n                  maxWidth: \"80%\",\n                  margin: mine ? \"8px 0 8px auto\" : \"8px auto 8px 0\",\n                  padding: \"8px 12px\",\n                  borderRadius: 12,\n                  border: \"1px solid GrayText\",\n                  whiteSpace: \"pre-wrap\",\n                  overflowWrap: \"anywhere\",\n                }}\n              >\n                <span style={visuallyHidden}>{mine ? \"You: \" : \"Assistant: \"}</span>\n                {text}\n              </li>\n            );\n          })}\n        </ul>\n      </div>\n\n      <div role=\"status\" style={visuallyHidden}>\n        <div key={announcement.id}>{announcement.text}</div>\n      </div>\n\n      <div style={{ display: \"flex\", alignItems: \"center\", gap: 8, padding: \"0 8px\" }}>\n        <div role=\"status\">\n          {status === \"stopped\" && \"Stopped\"}\n          {status === \"failed\" && \"Something went wrong\"}\n        </div>\n        {status === \"failed\" && (\n          <button type=\"button\" onClick={retry}>\n            Retry\n          </button>\n        )}\n      </div>\n\n      <div style={{ display: \"flex\", alignItems: \"flex-end\", gap: 8, padding: 8 }}>\n        <textarea\n          ref={textareaRef}\n          aria-label=\"Message\"\n          rows={3}\n          value={draft}\n          onChange={(event) => setDraft(event.target.value)}\n          onKeyDown={handleKeyDown}\n          style={{ flex: 1, resize: \"vertical\", font: \"inherit\" }}\n        />\n        <button\n          type=\"button\"\n          onClick={handleButtonClick}\n          aria-disabled={!running && !draft.trim()}\n        >\n          {running ? \"Stop\" : \"Send\"}\n        </button>\n      </div>\n    </div>\n  );\n}\n",
+ "score": 1.0,
+ "house": null
+}

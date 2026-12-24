@@ -1,0 +1,1 @@
+{"model": "claude-sonnet-5-6", "id": "lg1", "rep": 1, "want": ["langgraph-patterns"], "got": ["langgraph-patterns"], "ok": true, "cost": 0.03953810000000001}

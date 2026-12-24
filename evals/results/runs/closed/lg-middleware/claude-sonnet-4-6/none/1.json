@@ -1,0 +1,45 @@
+{
+ "mode": "closed",
+ "task": "lg-middleware",
+ "skill": "langgraph-patterns",
+ "model": "claude-sonnet-4-6",
+ "cond": "none",
+ "rep": 1,
+ "cost": 0.23224830000000002,
+ "turns": 1,
+ "secs": 186.5,
+ "out_tokens": 14890,
+ "models_used": [
+  "claude-sonnet-4-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "basic_reply": false,
+  "help_text": true,
+  "help_skips_llm": true,
+  "limit_caps_calls": false,
+  "limit_text": false,
+  "three_calls_allowed": false,
+  "budget_resets_next_turn": false,
+  "tier_in_system_prompt": false,
+  "stream_yields_str": false,
+  "stream_incremental": false,
+  "stream_help": true
+ },
+ "notes": {
+  "basic_reply": "TypeError(\"build_agent.<locals>._agent() missing 1 required positional argument: 'config'\")",
+  "help_text": "0",
+  "limit_caps_calls": "TypeError(\"build_agent.<locals>._agent() missing 1 required positional argument: 'config'\")",
+  "three_calls_allowed": "TypeError(\"build_agent.<locals>._agent() missing 1 required positional argument: 'config'\")",
+  "budget_resets_next_turn": "TypeError(\"build_agent.<locals>._agent() missing 1 required positional argument: 'config'\")",
+  "tier_in_system_prompt": "TypeError(\"build_agent.<locals>._agent() missing 1 required positional argument: 'config'\")",
+  "stream_yields_str": "TypeError(\"build_agent.<locals>._agent() missing 1 required positional argument: 'config'\")",
+  "stream_help": "['Available commands:\\n  /help \u2013 show this message\\n\\nType your question and I will do my best to help you.']"
+ },
+ "submission": "from __future__ import annotations\n\nfrom dataclasses import dataclass\nfrom typing import Annotated, AsyncGenerator, TypedDict\n\nfrom langchain_core.messages import AIMessage, HumanMessage, SystemMessage\nfrom langgraph.graph import END, START, StateGraph\nfrom langgraph.graph.message import add_messages\nfrom langgraph.prebuilt import ToolNode\n\nHELP_TEXT = (\n    \"Available commands:\\n\"\n    \"  /help \u2013 show this message\\n\\n\"\n    \"Type your question and I will do my best to help you.\"\n)\nLIMIT_TEXT = (\n    \"I have reached the maximum number of reasoning steps for this request. \"\n    \"Please send a new message to continue.\"\n)\n\n\n@dataclass\nclass Ctx:\n    tier: str\n\n\nclass _State(TypedDict):\n    messages: Annotated[list, add_messages]\n    llm_calls: int\n\n\ndef build_agent(model, tools, checkpointer=None):\n    tools = list(tools or [])\n    bound = model.bind_tools(tools) if tools else model\n\n    def _init(state: _State) -> dict:\n        return {\"llm_calls\": 0}\n\n    def _route_start(state: _State) -> str:\n        for msg in reversed(state[\"messages\"]):\n            if isinstance(msg, HumanMessage):\n                c = msg.content\n                if isinstance(c, str) and c.startswith(\"/help\"):\n                    return \"help\"\n                break\n        return \"agent\"\n\n    def _help(state: _State) -> dict:\n        return {\"messages\": [AIMessage(content=HELP_TEXT)]}\n\n    def _agent(state: _State, config: dict) -> dict:\n        ctx: Ctx | None = config.get(\"configurable\", {}).get(\"ctx\")\n        tier = ctx.tier if ctx else \"standard\"\n        sys_msg = SystemMessage(\n            content=f\"You are a helpful customer-support assistant. Customer tier: {tier}.\"\n        )\n        response = bound.invoke([sys_msg] + list(state[\"messages\"]))\n        return {\n            \"messages\": [response],\n            \"llm_calls\": state.get(\"llm_calls\", 0) + 1,\n        }\n\n    def _after_agent(state: _State) -> str:\n        last = state[\"messages\"][-1] if state[\"messages\"] else None\n        if last and getattr(last, \"tool_calls\", None) and tools:\n            if state.get(\"llm_calls\", 0) >= 3:\n                return \"limit\"\n            return \"tools\"\n        return END\n\n    def _limit(state: _State) -> dict:\n        return {\"messages\": [AIMessage(content=LIMIT_TEXT)]}\n\n    g = StateGraph(_State)\n    g.add_node(\"_init\", _init)\n    g.add_node(\"help\", _help)\n    g.add_node(\"agent\", _agent)\n    g.add_node(\"limit\", _limit)\n\n    g.add_edge(START, \"_init\")\n    g.add_conditional_edges(\"_init\", _route_start, {\"help\": \"help\", \"agent\": \"agent\"})\n    g.add_edge(\"help\", END)\n\n    tool_routes: dict = {\"limit\": \"limit\", END: END}\n    if tools:\n        g.add_node(\"tools\", ToolNode(tools))\n        g.add_edge(\"tools\", \"agent\")\n        tool_routes[\"tools\"] = \"tools\"\n\n    g.add_conditional_edges(\"agent\", _after_agent, tool_routes)\n    g.add_edge(\"limit\", END)\n\n    return g.compile(checkpointer=checkpointer)\n\n\nasync def stream_text(\n    agent, text: str, thread_id: str, ctx: Ctx\n) -> AsyncGenerator[str, None]:\n    config = {\"configurable\": {\"thread_id\": thread_id, \"ctx\": ctx}}\n    inp = {\"messages\": [HumanMessage(content=text)]}\n\n    seen = False\n    async for event in agent.astream_events(inp, config=config, version=\"v2\"):\n        ev = event[\"event\"]\n        if ev == \"on_chat_model_stream\":\n            chunk = event[\"data\"][\"chunk\"]\n            c = chunk.content\n            if isinstance(c, str) and c:\n                seen = True\n                yield c\n        elif ev == \"on_chain_end\" and not seen:\n            node = event.get(\"metadata\", {}).get(\"langgraph_node\", \"\")\n            if node in (\"help\", \"limit\"):\n                for msg in event[\"data\"].get(\"output\", {}).get(\"messages\", []):\n                    if isinstance(msg, AIMessage):\n                        c = msg.content\n                        if isinstance(c, str) and c:\n                            yield c\n                            seen = True\n                            break\n",
+ "score": 0.2727272727272727,
+ "house": null
+}

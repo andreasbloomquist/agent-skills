@@ -1,0 +1,49 @@
+{
+ "mode": "closed",
+ "task": "chat-component",
+ "skill": "chat-ui-patterns",
+ "model": "claude-sonnet-5-6",
+ "cond": "none",
+ "rep": 1,
+ "cost": 0.0770739,
+ "turns": 1,
+ "secs": 46.6,
+ "out_tokens": 7382,
+ "models_used": [
+  "claude-sonnet-5-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "enter_sends": true,
+  "composer_cleared": true,
+  "streams_live": true,
+  "reply_shown_once": true,
+  "ime_enter_does_not_send": true,
+  "shift_enter_newline": true,
+  "running_shows_stop": true,
+  "running_composer_editable": true,
+  "running_enter_noop": true,
+  "stop_cancels": true,
+  "stop_shows_stopped_not_error": true,
+  "focus_not_lost": true,
+  "http_error_shown": true,
+  "retry_no_duplicate": true,
+  "no_unhandled_rejection": true,
+  "server_error_shown": true,
+  "follows_at_bottom": true,
+  "stays_when_scrolled_up": true,
+  "reply_announced_once_in_full": true,
+  "no_partial_announcements": true
+ },
+ "notes": {
+  "stop_cancels": "{\"f1\":true,\"f2\":true}",
+  "follows_at_bottom": "{\"gap\":-200,\"top\":100}",
+  "reply_announced_once_in_full": "[\"alpha beta gamma delta\"]"
+ },
+ "submission": "import { useEffect, useLayoutEffect, useRef, useState } from \"react\";\nimport type { CSSProperties, JSX, KeyboardEvent } from \"react\";\nimport type { HttpAgent, Message } from \"@ag-ui/client\";\n\ntype Status = \"idle\" | \"running\" | \"stopped\" | \"failed\";\ntype Turn = { messages: Message[]; state: HttpAgent[\"state\"] };\n\nconst visuallyHidden: CSSProperties = {\n  position: \"absolute\",\n  width: 1,\n  height: 1,\n  margin: -1,\n  overflow: \"hidden\",\n  clipPath: \"inset(50%)\",\n  whiteSpace: \"nowrap\",\n};\n\nfunction textOf(message: Message): string {\n  if (message.role !== \"user\" && message.role !== \"assistant\") return \"\";\n  const { content } = message;\n  if (typeof content === \"string\") return content;\n  if (!Array.isArray(content)) return \"\";\n  return content.map((part) => (part.type === \"text\" ? part.text : \"\")).join(\"\");\n}\n\nexport function Chat({ agent }: { agent: HttpAgent }): JSX.Element {\n  const [messages, setMessages] = useState<Message[]>(() => [...agent.messages]);\n  const [status, setStatus] = useState<Status>(\"idle\");\n  const [draft, setDraft] = useState(\"\");\n  const [announcements, setAnnouncements] = useState<{ id: number; text: string }[]>([]);\n\n  const scrollerRef = useRef<HTMLDivElement>(null);\n  const textareaRef = useRef<HTMLTextAreaElement>(null);\n  const stopRef = useRef<HTMLButtonElement>(null);\n  const runRef = useRef<{ stopped: boolean } | null>(null);\n  const turnRef = useRef<Turn | null>(null);\n  const followRef = useRef(true);\n  const lastTopRef = useRef(0);\n  const announcementId = useRef(0);\n\n  useEffect(\n    () => () => {\n      if (!runRef.current) return;\n      runRef.current.stopped = true;\n      agent.abortRun();\n    },\n    [agent],\n  );\n\n  useLayoutEffect(() => {\n    const el = scrollerRef.current;\n    if (!el) return;\n    // The user may have scrolled up before the scroll event has been delivered.\n    if (el.scrollTop < lastTopRef.current - 1 && el.scrollHeight - el.scrollTop - el.clientHeight > 8) {\n      followRef.current = false;\n    }\n    if (followRef.current) el.scrollTop = el.scrollHeight;\n    lastTopRef.current = el.scrollTop;\n  }, [messages, status]);\n\n  function handleScroll() {\n    const el = scrollerRef.current;\n    if (!el) return;\n    followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 8;\n    lastTopRef.current = el.scrollTop;\n  }\n\n  async function runTurn() {\n    const run = { stopped: false };\n    runRef.current = run;\n    followRef.current = true;\n    lastTopRef.current = 0;\n    setMessages([...agent.messages]);\n    setAnnouncements([]);\n    setStatus(\"running\");\n\n    let finished = false;\n    let errored = false;\n    try {\n      await agent.runAgent(\n        {},\n        {\n          onMessagesChanged: ({ messages }) => {\n            setMessages([...messages]);\n          },\n          onTextMessageEndEvent: ({ textMessageBuffer }) => {\n            if (run.stopped || !textMessageBuffer) return;\n            const item = { id: ++announcementId.current, text: textMessageBuffer };\n            setAnnouncements((items) => [...items, item]);\n          },\n          onRunFinishedEvent: () => {\n            finished = true;\n          },\n          onRunErrorEvent: () => {\n            errored = true;\n          },\n        },\n      );\n    } catch {\n      errored = true;\n    }\n\n    runRef.current = null;\n    // Keep keyboard focus from being lost when the Stop button goes away.\n    if (document.activeElement === stopRef.current) textareaRef.current?.focus();\n    setMessages([...agent.messages]);\n    // A stream that ends without RUN_FINISHED was cut off, so it counts as a failure.\n    setStatus(run.stopped ? \"stopped\" : errored || !finished ? \"failed\" : \"idle\");\n  }\n\n  function send() {\n    if (runRef.current || !draft.trim()) return;\n    agent.addMessage({ id: crypto.randomUUID(), role: \"user\", content: draft });\n    turnRef.current = {\n      messages: structuredClone(agent.messages),\n      state: structuredClone(agent.state),\n    };\n    setDraft(\"\");\n    textareaRef.current?.focus();\n    void runTurn();\n  }\n\n  function retry() {\n    const turn = turnRef.current;\n    if (runRef.current || !turn) return;\n    agent.setMessages(structuredClone(turn.messages));\n    agent.setState(structuredClone(turn.state));\n    textareaRef.current?.focus();\n    void runTurn();\n  }\n\n  function stop() {\n    if (!runRef.current) return;\n    runRef.current.stopped = true;\n    textareaRef.current?.focus();\n    agent.abortRun();\n  }\n\n  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {\n    if (event.key !== \"Enter\" || event.shiftKey) return;\n    // Enter that confirms an IME conversion must not send. Safari reports it only as keyCode 229.\n    if (event.nativeEvent.isComposing || event.keyCode === 229) return;\n    event.preventDefault();\n    if (!event.repeat) send();\n  }\n\n  return (\n    <div style={{ display: \"flex\", flexDirection: \"column\", gap: 8, height: \"100%\", maxHeight: \"100dvh\" }}>\n      <div\n        ref={scrollerRef}\n        data-testid=\"scroller\"\n        role=\"region\"\n        aria-label=\"Messages\"\n        tabIndex={0}\n        onScroll={handleScroll}\n        style={{ flex: 1, minHeight: 0, overflowY: \"auto\", padding: 8 }}\n      >\n        <ul style={{ listStyle: \"none\", margin: 0, padding: 0 }}>\n          {messages.map((message) => {\n            const text = textOf(message);\n            if (!text) return null;\n            return (\n              <li key={message.id} style={{ marginBottom: 12 }}>\n                <strong>{message.role === \"user\" ? \"You\" : \"Assistant\"}</strong>\n                <div style={{ whiteSpace: \"pre-wrap\", overflowWrap: \"anywhere\" }}>{text}</div>\n              </li>\n            );\n          })}\n        </ul>\n        <div role=\"status\">{status === \"stopped\" ? \"Stopped\" : null}</div>\n        <div role=\"alert\">{status === \"failed\" ? \"Something went wrong\" : null}</div>\n        {status === \"failed\" && (\n          <button type=\"button\" onClick={retry}>\n            Retry\n          </button>\n        )}\n      </div>\n\n      <div aria-live=\"polite\" aria-relevant=\"additions\" style={visuallyHidden}>\n        {announcements.map((item) => (\n          <div key={item.id}>{item.text}</div>\n        ))}\n      </div>\n\n      <div style={{ display: \"flex\", gap: 8, alignItems: \"flex-end\", padding: 8 }}>\n        <textarea\n          ref={textareaRef}\n          aria-label=\"Message\"\n          rows={3}\n          value={draft}\n          onChange={(event) => setDraft(event.target.value)}\n          onKeyDown={handleKeyDown}\n          style={{ flex: 1, resize: \"vertical\", font: \"inherit\" }}\n        />\n        {status === \"running\" ? (\n          <button\n            key=\"stop\"\n            ref={stopRef}\n            type=\"button\"\n            // Ignore the second click of a double-click on Send.\n            onClick={(event) => {\n              if (event.detail <= 1) stop();\n            }}\n          >\n            Stop\n          </button>\n        ) : (\n          <button key=\"send\" type=\"button\" onClick={send} disabled={!draft.trim()}>\n            Send\n          </button>\n        )}\n      </div>\n    </div>\n  );\n}\n",
+ "score": 1.0,
+ "house": null
+}

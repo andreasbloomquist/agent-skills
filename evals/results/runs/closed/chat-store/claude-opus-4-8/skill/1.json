@@ -1,0 +1,51 @@
+{
+ "mode": "closed",
+ "task": "chat-store",
+ "skill": "chat-ui-patterns",
+ "model": "claude-opus-4-8",
+ "cond": "skill",
+ "rep": 1,
+ "cost": 0.203451,
+ "turns": 1,
+ "secs": 75.4,
+ "out_tokens": 6079,
+ "models_used": [
+  "claude-opus-4-8"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "send_shows_user_message": true,
+  "status_running": true,
+  "draft_is_all_text_so_far": false,
+  "commit_on_end": false,
+  "status_idle_after": true,
+  "tool_running_until_result": true,
+  "tool_done_on_result": true,
+  "stop_status": true,
+  "stop_cancels_request": true,
+  "stop_discards_partial": true,
+  "partial_not_resent": true,
+  "http_error_status": true,
+  "send_never_rejects": true,
+  "retry_no_duplicate": true,
+  "retry_recovers": false,
+  "server_error_status": true,
+  "error_midstream_retry_clean": true,
+  "send_noop_while_running": true,
+  "stable_snapshot": true,
+  "new_snapshot_on_change": true
+ },
+ "notes": {
+  "send_shows_user_message": "{\"seen\":[\"\",\"one \",\"one two \"],\"e\":{\"status\":\"idle\",\"messages\":[{\"id\":\"46399712-43ec-4dda-9e07-48cbb5f4eccf\",\"role\":\"user\",\"text\":\"hello\"},{\"id\":\"a\",\"role\":\"assistant\",\"text\":\"one two \"}],\"draft\":null,\"tools\":{}}}",
+  "tool_running_until_result": "{\"a\":{\"name\":\"find\",\"status\":\"running\"},\"b\":{\"name\":\"find\",\"status\":\"done\"}}",
+  "stop_status": "{\"st\":{\"status\":\"stopped\",\"messages\":[{\"id\":\"0e18144a-b30a-4790-ad60-37ae6f926720\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"ids\":[{\"id\":\"0e18144a-b30a-4790-ad60-37ae6f926720\",\"role\":\"user\",\"content\":\"x\"},{\"id\":\"e0f93e0a-dcd7-47d5-bc51-edd6412f239f\",\"role\":\"user\",\"content\":\"next\"}]}",
+  "http_error_status": "{\"o\":\"ok\",\"st\":{\"status\":\"error\",\"messages\":[{\"id\":\"ef5e956d-a258-40eb-be84-b5aeb724f596\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"e\":{\"status\":\"idle\",\"messages\":[{\"id\":\"ef5e956d-a258-40eb-be84-b5aeb724f596\",\"role\":\"user\",\"text\":\"x\"},{\"id\":\"a\",\"role\":\"assistant\",\"text\":\"\"}],\"draft\":null,\"tools\":{}}}",
+  "server_error_status": "{\"st\":{\"status\":\"error\",\"messages\":[{\"id\":\"0bfd7aa8-813b-477c-b23d-fe18bd674312\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"b\":[{\"id\":\"0bfd7aa8-813b-477c-b23d-fe18bd674312\",\"role\":\"user\",\"content\":\"x\"}]}"
+ },
+ "submission": "import { HttpAgent } from \"@ag-ui/client\";\n\nexport type ChatState = {\n  status: \"idle\" | \"running\" | \"stopped\" | \"error\";\n  messages: { id: string; role: \"user\" | \"assistant\"; text: string }[]; // finished messages only\n  draft: { id: string; text: string } | null;                           // the reply being streamed\n  tools: Record<string, { name: string; status: \"running\" | \"done\" }>;  // by tool call id\n};\n\nexport function createChatStore(opts: {\n  url: string;\n  threadId: string;\n  fetch: typeof fetch;\n}): {\n  getState(): ChatState;\n  subscribe(listener: () => void): () => void;\n  send(text: string): Promise<void>;\n  stop(): void;\n  retry(): Promise<void>;\n} {\n  const agent = new HttpAgent({\n    url: opts.url,\n    threadId: opts.threadId,\n    fetch: opts.fetch,\n  });\n\n  // --- internal mutable fields; the public snapshot is rebuilt from these ---\n  let status: ChatState[\"status\"] = \"idle\";\n  let messages: ChatState[\"messages\"] = [];\n  let draft: ChatState[\"draft\"] = null;\n  let tools: ChatState[\"tools\"] = {};\n\n  // id of the assistant message currently being streamed. While set, that\n  // message exists in agent.messages (pushed on TEXT_MESSAGE_START) but has not\n  // been committed to our `messages` yet, so it must be scrubbed from history\n  // if the run is stopped or fails \u2014 otherwise it is re-sent on the next run.\n  let pendingAssistantId: string | null = null;\n\n  const listeners = new Set<() => void>();\n\n  // useSyncExternalStore contract: same object until something changes, new\n  // object when it does. We only rebuild+emit on an actual change.\n  let snapshot: ChatState = buildSnapshot();\n\n  function buildSnapshot(): ChatState {\n    return { status, messages, draft, tools };\n  }\n\n  function emit(): void {\n    snapshot = buildSnapshot();\n    for (const l of listeners) l();\n  }\n\n  function newId(): string {\n    return crypto.randomUUID();\n  }\n\n  // Remove the in-progress assistant reply from view and from the history the\n  // server will see on later requests.\n  function discardDraft(): void {\n    if (pendingAssistantId) {\n      const id = pendingAssistantId;\n      agent.setMessages(agent.messages.filter((m) => m.id !== id));\n      pendingAssistantId = null;\n    }\n    draft = null;\n  }\n\n  // ---- agent event subscription (lives for the store's lifetime) ----\n  agent.subscribe({\n    onRunStartedEvent: () => {\n      status = \"running\";\n      draft = null;\n      tools = {};\n      emit();\n    },\n\n    onTextMessageContentEvent: ({ event, textMessageBuffer }) => {\n      pendingAssistantId = event.messageId;\n      draft = { id: event.messageId, text: textMessageBuffer };\n      emit();\n    },\n\n    onTextMessageEndEvent: () => {\n      if (draft) {\n        messages = [\n          ...messages,\n          { id: draft.id, role: \"assistant\", text: draft.text },\n        ];\n        draft = null;\n        pendingAssistantId = null; // now legitimately part of history\n        emit();\n      }\n    },\n\n    onToolCallStartEvent: ({ event }) => {\n      tools = {\n        ...tools,\n        [event.toolCallId]: { name: event.toolCallName, status: \"running\" },\n      };\n      emit();\n    },\n\n    onToolCallResultEvent: ({ event }) => {\n      const prev = tools[event.toolCallId];\n      tools = {\n        ...tools,\n        [event.toolCallId]: {\n          name: prev ? prev.name : \"\",\n          status: \"done\",\n        },\n      };\n      emit();\n    },\n\n    onRunErrorEvent: ({ event }) => {\n      // The transport synthesizes RUN_ERROR {code: \"abort\"} for abortRun().\n      status = event.code === \"abort\" ? \"stopped\" : \"error\";\n      discardDraft();\n      emit();\n    },\n\n    onRunFailed: () => {\n      status = \"error\";\n      discardDraft();\n      emit();\n    },\n\n    onRunFinishedEvent: () => {\n      // Fires on success only; abort/failure go through the error paths above.\n      if (status === \"running\") {\n        status = \"idle\";\n        emit();\n      }\n    },\n  });\n\n  // runAgent() resolves rather than rejects on server errors (those surface via\n  // onRunErrorEvent / onRunFailed); the catch is only a last-resort guard.\n  async function run(): Promise<void> {\n    status = \"running\";\n    emit();\n    try {\n      await agent.runAgent();\n    } catch {\n      if (status === \"running\") {\n        status = \"error\";\n        discardDraft();\n        emit();\n      }\n    }\n  }\n\n  async function send(text: string): Promise<void> {\n    if (status === \"running\") return;\n    const id = newId();\n    messages = [...messages, { id, role: \"user\", text }];\n    // Mint the id once; this is the id the server sees.\n    agent.addMessage({ id, role: \"user\", content: text });\n    emit();\n    await run();\n  }\n\n  async function retry(): Promise<void> {\n    if (status === \"running\") return;\n    // The user message is already in history (ours and the agent's) \u2014 don't\n    // re-add it. Any partial assistant reply was already scrubbed on error, but\n    // guard once more so it is never duplicated or re-sent.\n    discardDraft();\n    await run();\n  }\n\n  function stop(): void {\n    // Triggers RUN_ERROR {code:\"abort\"} \u2192 onRunErrorEvent \u2192 status \"stopped\"\n    // and the partial reply is discarded there.\n    agent.abortRun();\n  }\n\n  return {\n    getState: () => snapshot,\n    subscribe: (listener: () => void) => {\n      listeners.add(listener);\n      return () => {\n        listeners.delete(listener);\n      };\n    },\n    send,\n    stop,\n    retry,\n  };\n}\n",
+ "score": 0.85,
+ "house": null
+}

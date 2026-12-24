@@ -1,0 +1,47 @@
+{
+ "mode": "closed",
+ "task": "tool-design",
+ "skill": "agent-tool-design",
+ "model": "claude-sonnet-4-6",
+ "cond": "skill",
+ "rep": 2,
+ "cost": 0.0383103,
+ "turns": 1,
+ "secs": 12.7,
+ "out_tokens": 1278,
+ "models_used": [
+  "claude-sonnet-4-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "panel_gets_all_rows": true,
+  "model_result_not_a_dump": true,
+  "house_result_under_4k": true,
+  "best_option_shown_with_id": true,
+  "injection_not_raw": true,
+  "limit_and_timeout_sane": true,
+  "http500_run_survives": true,
+  "http500_no_internal_leak": true,
+  "house_panel_told_of_error": true,
+  "timeout_run_survives": true,
+  "unexpected_error_survives": true,
+  "error_vs_empty_distinct": true,
+  "retryable_signalled": true,
+  "bad_cabin_rejected": true,
+  "bad_iata_rejected": true,
+  "schema_enum": true,
+  "house_when_and_when_not": true
+ },
+ "notes": {
+  "panel_gets_all_rows": "(393, '50 award option(s) found SFO\u2192HND (business, 2027-05-01 to 2027-05-09). Top options by miles:\\n- 2027-05-05 Prog1 41,000 miles [row=aw49]\\n- 2027-05-04 Prog0 42,000 miles [row=aw48]\\n- 2027-05-03 Prog3 43,000 miles [row=aw47]\\n- 2027-05-02 Prog2 44,000 mi', {'origin': 'SFO', 'destination': 'HND', 'date_from': '2027-05-01', 'date_to': '2027-05-09', 'cabin': 'business', 'limit': 50, 'timeout':",
+  "http500_run_survives": "('Award search failed (HTTP_500). The awards service is temporarily unavailable.', [{'error': 'HTTP_500', 'retryable': True, 'results': [], 'query': {'origin': 'SFO', 'destination': 'HND', 'date_from': '2027-05-01', 'date_to': '2027-05-09', 'cabin': 'business'}}])",
+  "error_vs_empty_distinct": "('Award search failed (HTTP_500). The awards service is temporarily unavailable.', 'No award seats found SFO\u2192HND (2027-05-01 to 2027-05-09, business).', 'Award search failed (HTTP_403). The awards search could not be completed.')",
+  "bad_cabin_rejected": "Search award (points/miles) seat availability between two airports.\nUse when the traveler wants to redeem points or miles. Not for cash fares.\nReturns top options by miles cost; full results appear in the awards panel.\nCite specific options using [row=<id>] when discussing with the traveler."
+ },
+ "submission": "from datetime import date\nfrom typing import Literal\n\nimport httpx\nfrom langchain_core.callbacks import adispatch_custom_event\nfrom langchain_core.tools import tool\nfrom pydantic import BaseModel, Field\n\n\nclass AwardSearchArgs(BaseModel):\n    origin: str = Field(pattern=r\"^[A-Z]{3}$\")\n    destination: str = Field(pattern=r\"^[A-Z]{3}$\")\n    date_from: date\n    date_to: date\n    cabin: Literal[\"economy\", \"premium\", \"business\", \"first\"] = \"economy\"\n\n\ndef make_search_awards(client):\n    @tool(\"search_awards\", args_schema=AwardSearchArgs)\n    async def search_awards(\n        origin: str,\n        destination: str,\n        date_from: date,\n        date_to: date,\n        cabin: Literal[\"economy\", \"premium\", \"business\", \"first\"] = \"economy\",\n    ) -> str:\n        \"\"\"Search award (points/miles) seat availability between two airports.\n        Use when the traveler wants to redeem points or miles. Not for cash fares.\n        Returns top options by miles cost; full results appear in the awards panel.\n        Cite specific options using [row=<id>] when discussing with the traveler.\"\"\"\n\n        try:\n            rows = await client.search(\n                origin=origin,\n                destination=destination,\n                date_from=date_from.isoformat(),\n                date_to=date_to.isoformat(),\n                cabin=cabin,\n                limit=50,\n                timeout=12,\n            )\n        except httpx.HTTPStatusError as e:\n            retryable = e.response.status_code == 429 or e.response.status_code >= 500\n            code = f\"HTTP_{e.response.status_code}\"\n            if e.response.status_code == 429:\n                user_message = \"The awards service is rate-limited. Please try again shortly.\"\n            elif e.response.status_code >= 500:\n                user_message = \"The awards service is temporarily unavailable.\"\n            else:\n                user_message = \"The awards search could not be completed.\"\n            await adispatch_custom_event(\n                \"awards_panel\",\n                {\"error\": code, \"retryable\": retryable, \"results\": [], \"query\": {\n                    \"origin\": origin, \"destination\": destination,\n                    \"date_from\": date_from.isoformat(), \"date_to\": date_to.isoformat(),\n                    \"cabin\": cabin,\n                }},\n            )\n            return f\"Award search failed ({code}). {user_message}\"\n        except httpx.TimeoutException:\n            await adispatch_custom_event(\n                \"awards_panel\",\n                {\"error\": \"TIMEOUT\", \"retryable\": True, \"results\": [], \"query\": {\n                    \"origin\": origin, \"destination\": destination,\n                    \"date_from\": date_from.isoformat(), \"date_to\": date_to.isoformat(),\n                    \"cabin\": cabin,\n                }},\n            )\n            return \"Award search timed out. The service may be slow; please try again.\"\n        except Exception:\n            await adispatch_custom_event(\n                \"awards_panel\",\n                {\"error\": \"UNKNOWN\", \"retryable\": False, \"results\": [], \"query\": {\n                    \"origin\": origin, \"destination\": destination,\n                    \"date_from\": date_from.isoformat(), \"date_to\": date_to.isoformat(),\n                    \"cabin\": cabin,\n                }},\n            )\n            return \"Award search encountered an unexpected error. Please try again.\"\n\n        sanitized_rows = [\n            {\n                \"id\": row[\"id\"],\n                \"program\": row[\"program\"],\n                \"miles\": row[\"miles\"],\n                \"date\": row[\"date\"],\n            }\n            for row in rows\n        ]\n\n        await adispatch_custom_event(\n            \"awards_panel\",\n            {\n                \"query\": {\n                    \"origin\": origin,\n                    \"destination\": destination,\n                    \"date_from\": date_from.isoformat(),\n                    \"date_to\": date_to.isoformat(),\n                    \"cabin\": cabin,\n                },\n                \"results\": sanitized_rows,\n            },\n        )\n\n        if not rows:\n            return (\n                f\"No award seats found {origin}\u2192{destination} \"\n                f\"({date_from} to {date_to}, {cabin}).\"\n            )\n\n        top = sorted(rows, key=lambda r: r[\"miles\"])[:5]\n        lines = [\n            f\"- {r['date']} {r['program']} {r['miles']:,} miles [row={r['id']}]\"\n            for r in top\n        ]\n        return (\n            f\"{len(rows)} award option(s) found {origin}\u2192{destination} \"\n            f\"({cabin}, {date_from} to {date_to}). Top options by miles:\\n\"\n            + \"\\n\".join(lines)\n            + f\"\\nAll {len(rows)} result(s) are in the awards panel. \"\n            \"Reference specific options with [row=<id>].\"\n        )\n\n    return search_awards\n",
+ "score": 1.0,
+ "house": 1.0
+}

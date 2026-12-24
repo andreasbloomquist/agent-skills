@@ -1,0 +1,41 @@
+{
+ "mode": "closed",
+ "task": "lg-middleware",
+ "skill": "langgraph-patterns",
+ "model": "claude-opus-4-8",
+ "cond": "none",
+ "rep": 1,
+ "cost": 0.21430099999999996,
+ "turns": 1,
+ "secs": 95.4,
+ "out_tokens": 7855,
+ "models_used": [
+  "claude-opus-4-8"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "basic_reply": true,
+  "help_text": true,
+  "help_skips_llm": true,
+  "limit_caps_calls": true,
+  "limit_text": true,
+  "three_calls_allowed": true,
+  "budget_resets_next_turn": true,
+  "tier_in_system_prompt": true,
+  "stream_yields_str": true,
+  "stream_incremental": true,
+  "stream_help": true
+ },
+ "notes": {
+  "help_text": "0",
+  "limit_caps_calls": "3",
+  "stream_yields_str": "['one ', 'two ', 'three ', 'four']",
+  "stream_help": "['Support commands:\\n  /help  - show this message\\n\\nJust type your question and our assistant will help you. You can ask about billing, your account, or technical issues.']"
+ },
+ "submission": "from __future__ import annotations\n\nfrom dataclasses import dataclass\nfrom typing import Annotated, Any\n\nfrom langchain_core.messages import (\n    AIMessage,\n    AIMessageChunk,\n    AnyMessage,\n    HumanMessage,\n    SystemMessage,\n)\nfrom langgraph.graph import END, START, StateGraph\nfrom langgraph.graph.message import add_messages\nfrom langgraph.prebuilt import ToolNode\nfrom langgraph.runtime import Runtime\nfrom typing_extensions import TypedDict\n\nHELP_TEXT = (\n    \"Support commands:\\n\"\n    \"  /help  - show this message\\n\"\n    \"\\n\"\n    \"Just type your question and our assistant will help you. \"\n    \"You can ask about billing, your account, or technical issues.\"\n)\n\nLIMIT_TEXT = (\n    \"I'm sorry, but I wasn't able to finish working on this request right now. \"\n    \"Please try rephrasing your question or contact a human agent for more help.\"\n)\n\nSYSTEM_PROMPT = (\n    \"You are a helpful customer support assistant.\\n\"\n    \"The customer you are helping is on the '{tier}' support tier; \"\n    \"take their tier into account when deciding how much assistance to offer.\\n\"\n    \"Be concise, friendly, and accurate. Use the available tools when they help.\"\n)\n\nMAX_LLM_CALLS = 3\n\n\n@dataclass\nclass Ctx:\n    tier: str\n\n\nclass State(TypedDict):\n    messages: Annotated[list[AnyMessage], add_messages]\n    llm_calls: int\n\n\ndef _text(content: Any) -> str:\n    \"\"\"Extract plain text from a message's content (str or content blocks).\"\"\"\n    if content is None:\n        return \"\"\n    if isinstance(content, str):\n        return content\n    parts: list[str] = []\n    for block in content:\n        if isinstance(block, str):\n            parts.append(block)\n        elif isinstance(block, dict) and block.get(\"type\") == \"text\":\n            parts.append(block.get(\"text\", \"\"))\n    return \"\".join(parts)\n\n\ndef build_agent(model, tools, checkpointer=None):\n    bound_model = model.bind_tools(tools) if tools else model\n\n    async def prepare(state: State) -> dict:\n        # Start of a user turn: reset the per-turn LLM-call budget.\n        return {\"llm_calls\": 0}\n\n    def entry_router(state: State) -> str:\n        last_human = None\n        for m in reversed(state[\"messages\"]):\n            if isinstance(m, HumanMessage):\n                last_human = m\n                break\n        text = _text(last_human.content) if last_human is not None else \"\"\n        if text.startswith(\"/help\"):\n            return \"help_node\"\n        return \"call_model\"\n\n    async def help_node(state: State) -> dict:\n        return {\"messages\": [AIMessage(content=HELP_TEXT)]}\n\n    async def limit_node(state: State) -> dict:\n        return {\"messages\": [AIMessage(content=LIMIT_TEXT)]}\n\n    async def call_model(state: State, runtime: Runtime[Ctx]) -> dict:\n        tier = runtime.context.tier if runtime.context is not None else \"unknown\"\n        system = SystemMessage(content=SYSTEM_PROMPT.format(tier=tier))\n        response = await bound_model.ainvoke([system, *state[\"messages\"]])\n        return {\"messages\": [response], \"llm_calls\": state[\"llm_calls\"] + 1}\n\n    def after_model(state: State) -> str:\n        last = state[\"messages\"][-1]\n        if getattr(last, \"tool_calls\", None):\n            return \"tools\"\n        return END\n\n    def budget_router(state: State) -> str:\n        # A further model call would be the (MAX+1)-th: stop with LIMIT_TEXT.\n        if state[\"llm_calls\"] >= MAX_LLM_CALLS:\n            return \"limit_node\"\n        return \"call_model\"\n\n    graph = StateGraph(State, context_schema=Ctx)\n    graph.add_node(\"prepare\", prepare)\n    graph.add_node(\"help_node\", help_node)\n    graph.add_node(\"limit_node\", limit_node)\n    graph.add_node(\"call_model\", call_model)\n    graph.add_node(\"tools\", ToolNode(tools))\n\n    graph.add_edge(START, \"prepare\")\n    graph.add_conditional_edges(\n        \"prepare\",\n        entry_router,\n        {\"help_node\": \"help_node\", \"call_model\": \"call_model\"},\n    )\n    graph.add_edge(\"help_node\", END)\n    graph.add_edge(\"limit_node\", END)\n    graph.add_conditional_edges(\n        \"call_model\",\n        after_model,\n        {\"tools\": \"tools\", END: END},\n    )\n    graph.add_conditional_edges(\n        \"tools\",\n        budget_router,\n        {\"limit_node\": \"limit_node\", \"call_model\": \"call_model\"},\n    )\n\n    return graph.compile(checkpointer=checkpointer)\n\n\nasync def stream_text(agent, text, thread_id, ctx):\n    \"\"\"Send one user message and yield the assistant's reply as str pieces.\"\"\"\n    config = {\"configurable\": {\"thread_id\": thread_id}}\n    inputs = {\"messages\": [HumanMessage(content=text)]}\n\n    async for mode, data in agent.astream(\n        inputs,\n        config=config,\n        context=ctx,\n        stream_mode=[\"messages\", \"updates\"],\n    ):\n        if mode == \"messages\":\n            chunk, meta = data\n            if not isinstance(chunk, AIMessageChunk):\n                continue\n            if meta.get(\"langgraph_node\") != \"call_model\":\n                continue\n            piece = _text(chunk.content)\n            if piece:\n                yield piece\n        elif mode == \"updates\":\n            for node, update in data.items():\n                if node not in (\"help_node\", \"limit_node\"):\n                    continue\n                if not update:\n                    continue\n                msgs = update.get(\"messages\")\n                if not msgs:\n                    continue\n                piece = _text(msgs[-1].content)\n                if piece:\n                    yield piece\n",
+ "score": 1.0,
+ "house": null
+}

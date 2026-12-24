@@ -1,0 +1,40 @@
+{
+ "mode": "closed",
+ "task": "agui-server",
+ "skill": "ag-ui-protocol",
+ "model": "claude-sonnet-5-6",
+ "cond": "skill",
+ "rep": 0,
+ "cost": 0.0873373,
+ "turns": 1,
+ "secs": 53.5,
+ "out_tokens": 8337,
+ "models_used": [
+  "claude-sonnet-5-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "auth_401": true,
+  "auth_ok": true,
+  "panel_event_full_rows": true,
+  "llm_sees_short_summary": true,
+  "assistant_text_streams": true,
+  "run_finishes": true,
+  "no_raw_events": true,
+  "rows_cross_wire_once": true,
+  "search_failure_panel": true,
+  "search_failure_continues": true,
+  "no_internal_detail": true,
+  "thread_continues": true
+ },
+ "notes": {
+  "panel_event_full_rows": "[200, 11761, 1, ['RUN_STARTED', 'TOOL_CALL_START', 'TOOL_CALL_END', 'CUSTOM', 'TOOL_CALL_RESULT', 'TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_END', 'RUN_FINISHED']]",
+  "thread_continues": "['one', 'two']"
+ },
+ "submission": "\"\"\"Hotel-search agent served over AG-UI.\"\"\"\n\nimport logging\nfrom collections.abc import AsyncIterator, Callable\n\nfrom ag_ui.core import EventType, RunAgentInput, RunErrorEvent\nfrom ag_ui_langgraph import LangGraphAgent, add_langgraph_fastapi_endpoint\nfrom fastapi import Depends, FastAPI, HTTPException\nfrom fastapi.security import HTTPAuthorizationCredentials, HTTPBearer\nfrom langchain.agents import create_agent\nfrom langchain_core.callbacks import adispatch_custom_event\nfrom langchain_core.tools import tool\nfrom langgraph.checkpoint.memory import InMemorySaver\n\nlogger = logging.getLogger(__name__)\n\nSYSTEM_PROMPT = (\n    \"You are a hotel-search assistant. Use search_hotels to find hotels in a city. \"\n    \"The user sees the full results in a results panel, so reply briefly and do not \"\n    \"invent hotel details. If a search fails, say so and offer to try again.\"\n)\n\n# Allowlist of what the React app consumes. Everything else (raw events, state and\n# message snapshots, step markers) is dropped to keep the stream small.\nCLIENT_EVENTS = {\n    EventType.RUN_STARTED,\n    EventType.RUN_FINISHED,\n    EventType.RUN_ERROR,\n    EventType.TEXT_MESSAGE_START,\n    EventType.TEXT_MESSAGE_CONTENT,\n    EventType.TEXT_MESSAGE_END,\n    EventType.TOOL_CALL_START,\n    EventType.TOOL_CALL_ARGS,\n    EventType.TOOL_CALL_END,\n    EventType.TOOL_CALL_RESULT,\n    EventType.CUSTOM,\n}\n\n\nclass HotelAgent(LangGraphAgent):\n    async def run(self, input: RunAgentInput) -> AsyncIterator:\n        # The checkpoint is the source of truth for assistant and tool messages.\n        # Streamed tool results can carry ids that differ from the checkpointed\n        # ones, so merging the client's copies would duplicate them.\n        input = input.model_copy(\n            update={\"messages\": [m for m in input.messages if m.role == \"user\"]}\n        )\n        try:\n            async for event in super().run(input):\n                if event.type not in CLIENT_EVENTS:\n                    continue\n                if event.type == EventType.CUSTOM and event.name != \"hotel_results\":\n                    continue\n                if event.type == EventType.RUN_STARTED:\n                    event.input = None  # don't echo the history back\n                if event.type == EventType.RUN_ERROR:\n                    logger.error(\"Agent run error: %s\", event.message)\n                    event.message = \"The agent run failed.\"\n                    event.code = \"agent_error\"\n                event.raw_event = None\n                yield event\n        except Exception:\n            logger.exception(\"Agent run failed\")\n            yield RunErrorEvent(\n                type=EventType.RUN_ERROR,\n                message=\"The agent run failed.\",\n                code=\"agent_error\",\n            )\n\n\ndef create_app(model, hotel_api, verify_token: Callable[[str], bool]) -> FastAPI:\n    @tool\n    async def search_hotels(city: str) -> str:\n        \"\"\"Search for hotels in a city. Full results are shown to the user.\"\"\"\n        try:\n            hotels = list(await hotel_api.search(city))\n        except Exception as exc:\n            logger.exception(\"Hotel search failed\")\n            code = \"timeout\" if isinstance(exc, TimeoutError) else \"search_failed\"\n            await adispatch_custom_event(\n                \"hotel_results\", {\"city\": city, \"hotels\": [], \"error\": code}\n            )\n            return f\"The hotel search failed ({code}). No results are available.\"\n\n        await adispatch_custom_event(\"hotel_results\", {\"city\": city, \"hotels\": hotels})\n        summary = f\"Found {len(hotels)} hotels in {city[:80]}; all are in the results panel.\"\n        names = [str(h[\"name\"])[:40] for h in hotels[:5] if h.get(\"name\")]\n        if names:\n            summary += f\" First few: {', '.join(names)}.\"\n        return summary[:499]\n\n    # InMemorySaver keeps conversations in this process only: they are lost on\n    # restart and not shared between workers. Use a persistent checkpointer for that.\n    # Threads are keyed by threadId alone, so any valid token can continue any thread.\n    graph = create_agent(\n        model,\n        tools=[search_hotels],\n        system_prompt=SYSTEM_PROMPT,\n        checkpointer=InMemorySaver(),\n    )\n\n    bearer = HTTPBearer(auto_error=False)\n\n    def require_token(\n        credentials: HTTPAuthorizationCredentials | None = Depends(bearer),\n    ) -> None:\n        if credentials is None or not verify_token(credentials.credentials):\n            raise HTTPException(\n                status_code=401,\n                detail=\"Unauthorized\",\n                headers={\"WWW-Authenticate\": \"Bearer\"},\n            )\n\n    app = FastAPI()\n    add_langgraph_fastapi_endpoint(\n        app,\n        HotelAgent(name=\"hotel_search\", graph=graph, emit_raw_events=False),\n        path=\"/agent\",\n        dependencies=[Depends(require_token)],\n    )\n    return app\n",
+ "score": 1.0,
+ "house": null
+}

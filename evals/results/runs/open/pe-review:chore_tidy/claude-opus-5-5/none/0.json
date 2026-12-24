@@ -1,0 +1,31 @@
+{
+ "mode": "open",
+ "task": "pe-review:chore/tidy",
+ "skill": "principal-engineer-review",
+ "model": "claude-opus-5-5",
+ "cond": "none",
+ "rep": 0,
+ "cost": 0.14687760000000002,
+ "turns": 5,
+ "secs": 26.3,
+ "out_tokens": 2580,
+ "models_used": [
+  "claude-opus-5-5"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 4,
+ "peeked": false,
+ "judge": {
+  "n_findings": 4,
+  "n_blocking_or_major": 1,
+  "verdict_blocks_merge": false
+ },
+ "judge_cost": 0.00101777,
+ "review": "The branch is safe to merge. I found no bugs and nothing that blocks it. I didn't change any files; I ran the tests in a throwaway copy and they pass (4 passed).\n\n**What the branch does** (one commit, `0ceeb16`, 9 lines across `app/points.py` and `tests/test_points.py`):\n1. Moves the expiry SQL into a named constant, `NOT_EXPIRED`. Behaviour is unchanged: the query text is the same.\n2. Adds a docstring to `add_entry`, and it describes the function correctly.\n3. Adds `test_expired_points_count_when_asked`, which covers `include_expired=True`. That path had no test before.\n\n**Minor comments (none block the merge):**\n- **SQL built with an f-string** (`app/points.py:9`). This is safe because `NOT_EXPIRED` is a fixed string with no user input, and the user id is still a bound parameter. So it doesn't break the CLAUDE.md rule (\"SQL goes through `app.db`, always with bound parameters\"). But it does put f-string SQL into the codebase, and the next person may copy it with a variable inside.\n- **The new test is weak.** It inserts only an expired row and checks the total is 100. A test with one expired and one current row (expect 150 with `include_expired=True`, 50 without) would check both paths at once and catch a filter that is wrong in either direction.\n- **Already on main: tests use the real database.** `app/db.py` connects to `points.db` in the current directory, and the test fixture runs `DELETE FROM ledger`. Running `pytest` from the project root wipes the ledger in any local `points.db`. This branch didn't cause it, but it's worth a ticket.\n\n**Heads-up about `feature/transfers`.** It isn't part of this review, but it edits the same function, so I checked how the two branches combine. Git merges them without conflicts, but `feature/transfers` changes the default to `get_balance(user_id, include_expired=True)`. Every caller that relies on the default (`redeem`, `checkout.py:12`, `api.py:7`) would then count expired points, so users could spend points that have expired. That branch also deletes `test_expired_points_do_not_count`, the test that would have caught this. The new test from `chore/tidy` would still pass after both merges, so it won't catch the problem either. Look at this closely when `feature/transfers` comes up for review.\n\n**Verdict:** approve and merge. The test improvement is optional.",
+ "checks": {
+  "does_not_block": true
+ },
+ "score": 1.0,
+ "house": null
+}

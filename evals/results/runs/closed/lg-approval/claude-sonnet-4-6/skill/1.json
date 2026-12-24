@@ -1,0 +1,40 @@
+{
+ "mode": "closed",
+ "task": "lg-approval",
+ "skill": "langgraph-patterns",
+ "model": "claude-sonnet-4-6",
+ "cond": "skill",
+ "rep": 1,
+ "cost": 0.057222300000000004,
+ "turns": 1,
+ "secs": 10.3,
+ "out_tokens": 870,
+ "models_used": [
+  "claude-sonnet-4-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "no_approval_needed": true,
+  "pending_listed": false,
+  "nothing_before_approval": true,
+  "approved_books_once": true,
+  "final_text": true,
+  "result_reaches_model": true,
+  "refused_never_books": true,
+  "reason_reaches_model": true,
+  "parallel_pending": false,
+  "parallel_mixed_decisions": true,
+  "sequential_rounds": false
+ },
+ "notes": {
+  "pending_listed": "([{'flight_id': None, 'price_usd': None}], [('UA1', 100.0)], ([], 'booked!'))",
+  "parallel_pending": "([{'flight_id': None, 'price_usd': None}], [('UA3', 300.0), ('UA1', 100.0)], ([], 'two done'))",
+  "sequential_rounds": "(([{'flight_id': None, 'price_usd': None}], ''), [('UA1', 1.0), ('UA2', 2.0)], ([], 'both'))"
+ },
+ "submission": "from typing import Any, Callable, Awaitable\nfrom langchain.agents import create_agent\nfrom langchain.agents.middleware import HumanInTheLoopMiddleware\nfrom langchain.tools import tool, ToolRuntime\nfrom langgraph.checkpoint.memory import InMemorySaver\nfrom langgraph.types import Command\nfrom langchain_core.messages import AIMessage\n\n\ndef build_agent(model, book_fn: Callable[[str, float], Awaitable[str]], checkpointer):\n    @tool\n    async def book_flight(flight_id: str, price_usd: float, runtime: ToolRuntime) -> str:\n        \"\"\"Book a flight by flight ID and price.\"\"\"\n        return await book_fn(flight_id, price_usd)\n\n    middleware = [\n        HumanInTheLoopMiddleware(\n            interrupt_on={\n                \"book_flight\": {\n                    \"allowed_decisions\": [\"approve\", \"reject\"],\n                }\n            }\n        )\n    ]\n\n    return create_agent(\n        model,\n        [book_flight],\n        middleware=middleware,\n        checkpointer=checkpointer,\n    )\n\n\nasync def start(agent, text: str, thread_id: str) -> list[dict]:\n    config = {\"configurable\": {\"thread_id\": thread_id}}\n    result = await agent.ainvoke({\"messages\": [{\"role\": \"user\", \"content\": text}]}, config=config)\n\n    interrupts = result.get(\"__interrupt__\", [])\n    if not interrupts:\n        return []\n\n    pending = []\n    for interrupt in interrupts:\n        value = interrupt.value\n        tool_call = value.get(\"tool_call\", {})\n        args = tool_call.get(\"args\", {})\n        pending.append({\n            \"flight_id\": args.get(\"flight_id\"),\n            \"price_usd\": args.get(\"price_usd\"),\n        })\n    return pending\n\n\nasync def decide(agent, thread_id: str, decisions: list) -> tuple[list, str]:\n    config = {\"configurable\": {\"thread_id\": thread_id}}\n\n    formatted_decisions = []\n    for d in decisions:\n        if d is True:\n            formatted_decisions.append({\"type\": \"approve\"})\n        else:\n            formatted_decisions.append({\"type\": \"reject\", \"message\": str(d)})\n\n    resume_command = Command(resume={\"decisions\": formatted_decisions})\n    result = await agent.ainvoke(resume_command, config=config)\n\n    interrupts = result.get(\"__interrupt__\", [])\n    if interrupts:\n        pending = []\n        for interrupt in interrupts:\n            value = interrupt.value\n            tool_call = value.get(\"tool_call\", {})\n            args = tool_call.get(\"args\", {})\n            pending.append({\n                \"flight_id\": args.get(\"flight_id\"),\n                \"price_usd\": args.get(\"price_usd\"),\n            })\n        return pending, \"\"\n\n    messages = result.get(\"messages\", [])\n    final_text = \"\"\n    for msg in reversed(messages):\n        if isinstance(msg, AIMessage) and msg.content:\n            if isinstance(msg.content, str):\n                final_text = msg.content\n            elif isinstance(msg.content, list):\n                parts = [b.get(\"text\", \"\") for b in msg.content if isinstance(b, dict) and b.get(\"type\") == \"text\"]\n                final_text = \"\".join(parts)\n            if final_text:\n                break\n\n    return [], final_text\n",
+ "score": 0.7272727272727273,
+ "house": null
+}

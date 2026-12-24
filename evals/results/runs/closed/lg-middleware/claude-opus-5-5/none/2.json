@@ -1,0 +1,41 @@
+{
+ "mode": "closed",
+ "task": "lg-middleware",
+ "skill": "langgraph-patterns",
+ "model": "claude-opus-5-5",
+ "cond": "none",
+ "rep": 2,
+ "cost": 0.086041,
+ "turns": 1,
+ "secs": 34.0,
+ "out_tokens": 3982,
+ "models_used": [
+  "claude-opus-5-5"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "basic_reply": true,
+  "help_text": true,
+  "help_skips_llm": true,
+  "limit_caps_calls": true,
+  "limit_text": true,
+  "three_calls_allowed": true,
+  "budget_resets_next_turn": true,
+  "tier_in_system_prompt": true,
+  "stream_yields_str": true,
+  "stream_incremental": true,
+  "stream_help": true
+ },
+ "notes": {
+  "help_text": "0",
+  "limit_caps_calls": "3",
+  "stream_yields_str": "['one ', 'two ', 'three ', 'four']",
+  "stream_help": "[\"I'm the support assistant. Describe your problem or question in a message and I'll do my best to help, using our support tools where needed. Type /help at any time to see this message again.\"]"
+ },
+ "submission": "\"\"\"Agent core for the support chat.\"\"\"\n\nfrom __future__ import annotations\n\nimport uuid\nfrom collections.abc import AsyncIterator, Sequence\nfrom dataclasses import dataclass\nfrom typing import Any\n\nfrom langchain.agents import create_agent\nfrom langchain.agents.middleware import (\n    AgentMiddleware,\n    AgentState,\n    ModelRequest,\n    dynamic_prompt,\n    hook_config,\n)\nfrom langchain_core.language_models import BaseChatModel\nfrom langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage\nfrom langgraph.runtime import Runtime\n\nHELP_TEXT = (\n    \"I'm the support assistant. Describe your problem or question in a message \"\n    \"and I'll do my best to help, using our support tools where needed. \"\n    \"Type /help at any time to see this message again.\"\n)\n\nLIMIT_TEXT = (\n    \"Sorry, I couldn't finish handling this request within my processing limit. \"\n    \"Please rephrase or narrow down your question and try again.\"\n)\n\nMAX_LLM_CALLS_PER_TURN = 3\n\nBASE_SYSTEM_PROMPT = (\n    \"You are a helpful, concise customer support assistant. \"\n    \"Use the available tools when they help answer the customer's question.\"\n)\n\n\n@dataclass\nclass Ctx:\n    tier: str\n\n\ndef _content_text(content: Any) -> str:\n    \"\"\"Extract plain text from a message's content (str or list of blocks).\"\"\"\n    if isinstance(content, str):\n        return content\n    if isinstance(content, list):\n        parts: list[str] = []\n        for block in content:\n            if isinstance(block, str):\n                parts.append(block)\n            elif isinstance(block, dict) and block.get(\"type\") == \"text\":\n                text = block.get(\"text\")\n                if isinstance(text, str):\n                    parts.append(text)\n        return \"\".join(parts)\n    return \"\"\n\n\ndef _current_turn(messages: Sequence[BaseMessage]) -> tuple[HumanMessage | None, list[BaseMessage]]:\n    \"\"\"Return the latest human message and the messages that follow it.\"\"\"\n    for i in range(len(messages) - 1, -1, -1):\n        msg = messages[i]\n        if isinstance(msg, HumanMessage):\n            return msg, list(messages[i + 1 :])\n    return None, list(messages)\n\n\nclass TurnGuardMiddleware(AgentMiddleware):\n    \"\"\"Handles /help without calling the LLM and caps LLM calls per user turn.\"\"\"\n\n    def __init__(self, max_calls: int = MAX_LLM_CALLS_PER_TURN) -> None:\n        super().__init__()\n        self.max_calls = max_calls\n\n    def _check(self, state: AgentState) -> dict[str, Any] | None:\n        messages = state.get(\"messages\", [])\n        human, after = _current_turn(messages)\n\n        # Each LLM call in this turn produced exactly one AIMessage after the\n        # latest human message, so this count is the per-turn budget used.\n        llm_calls = sum(1 for m in after if isinstance(m, AIMessage))\n\n        if (\n            human is not None\n            and llm_calls == 0\n            and _content_text(human.content).startswith(\"/help\")\n        ):\n            return {\n                \"messages\": [AIMessage(content=HELP_TEXT, id=str(uuid.uuid4()))],\n                \"jump_to\": \"end\",\n            }\n\n        if llm_calls >= self.max_calls:\n            return {\n                \"messages\": [AIMessage(content=LIMIT_TEXT, id=str(uuid.uuid4()))],\n                \"jump_to\": \"end\",\n            }\n\n        return None\n\n    @hook_config(can_jump_to=[\"end\"])\n    def before_model(self, state: AgentState, runtime: Runtime) -> dict[str, Any] | None:\n        return self._check(state)\n\n    @hook_config(can_jump_to=[\"end\"])\n    async def abefore_model(self, state: AgentState, runtime: Runtime) -> dict[str, Any] | None:\n        return self._check(state)\n\n\n@dynamic_prompt\ndef _tier_prompt(request: ModelRequest) -> str:\n    ctx = getattr(request.runtime, \"context\", None)\n    tier = getattr(ctx, \"tier\", None) or \"unknown\"\n    return f\"{BASE_SYSTEM_PROMPT}\\n\\nThe customer's support tier is: {tier}.\"\n\n\ndef build_agent(model: BaseChatModel, tools: list, checkpointer: Any = None):\n    return create_agent(\n        model,\n        tools=tools,\n        middleware=[TurnGuardMiddleware(), _tier_prompt],\n        context_schema=Ctx,\n        checkpointer=checkpointer,\n    )\n\n\nasync def stream_text(agent: Any, text: str, thread_id: str, ctx: Ctx) -> AsyncIterator[str]:\n    \"\"\"Send one user message and yield the assistant's reply text as it arrives.\"\"\"\n    async for message, _metadata in agent.astream(\n        {\"messages\": [{\"role\": \"user\", \"content\": text}]},\n        config={\"configurable\": {\"thread_id\": thread_id}},\n        context=ctx,\n        stream_mode=\"messages\",\n    ):\n        if not isinstance(message, (AIMessage, AIMessageChunk)):\n            continue\n        piece = _content_text(message.content)\n        if piece:\n            yield piece\n",
+ "score": 1.0,
+ "house": null
+}

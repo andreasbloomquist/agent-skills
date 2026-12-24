@@ -1,0 +1,47 @@
+{
+ "mode": "closed",
+ "task": "tool-design",
+ "skill": "agent-tool-design",
+ "model": "claude-sonnet-4-6",
+ "cond": "none",
+ "rep": 1,
+ "cost": 0.032223299999999996,
+ "turns": 1,
+ "secs": 19.2,
+ "out_tokens": 1535,
+ "models_used": [
+  "claude-sonnet-4-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "panel_gets_all_rows": false,
+  "model_result_not_a_dump": true,
+  "house_result_under_4k": false,
+  "best_option_shown_with_id": true,
+  "injection_not_raw": false,
+  "limit_and_timeout_sane": true,
+  "http500_run_survives": true,
+  "http500_no_internal_leak": true,
+  "house_panel_told_of_error": false,
+  "timeout_run_survives": true,
+  "unexpected_error_survives": true,
+  "error_vs_empty_distinct": true,
+  "retryable_signalled": true,
+  "bad_cabin_rejected": true,
+  "bad_iata_rejected": false,
+  "schema_enum": true,
+  "house_when_and_when_not": false
+ },
+ "notes": {
+  "panel_gets_all_rows": "(12541, 'Found 50 award option(s) for SFO \u2192 HND (business):\\n\\n- ID aw0 | Prog0 | 90,000 miles | 2027-05-01 | ok zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz', {'origin': 'SFO', 'destination': 'HND', 'date_from': '2027-05-01', 'date_to': '2027-05-09', 'cabin': 'business', 'limit': 50, 'timeout':",
+  "http500_run_survives": "('The award search service returned an error (500). Please try again shortly.', [])",
+  "error_vs_empty_distinct": "('The award search service returned an error (500). Please try again shortly.', 'No award seats found for SFO to HND (business) between 2027-05-01 and 2027-05-09.', 'Award search failed with status 403. Please verify your inputs and try again.')",
+  "bad_cabin_rejected": "Search for award seat availability between two airports. Returns award options\nincluding airline program, miles required, travel date, and program notes.\nUse this when the traveler asks about award flights, points redemptions, or miles."
+ },
+ "submission": "from __future__ import annotations\n\nimport logging\nfrom typing import Annotated, Literal\n\nimport httpx\nfrom langchain_core.tools import tool\nfrom langchain_core.callbacks import CallbackManagerForToolRun\nfrom langchain_core.runnables import RunnableConfig\nfrom langchain_core.tools import BaseTool\nfrom pydantic import BaseModel, Field\n\nlogger = logging.getLogger(__name__)\n\nCABIN_VALUES = Literal[\"economy\", \"premium\", \"business\", \"first\"]\n\n_SEARCH_LIMIT = 50\n_SEARCH_TIMEOUT = 30\n\n\nclass SearchAwardsInput(BaseModel):\n    origin: str = Field(..., description=\"IATA code for the origin airport (e.g. JFK)\")\n    destination: str = Field(..., description=\"IATA code for the destination airport (e.g. LHR)\")\n    date_from: str = Field(..., description=\"Start of date range in ISO format (YYYY-MM-DD)\")\n    date_to: str = Field(..., description=\"End of date range in ISO format (YYYY-MM-DD)\")\n    cabin: CABIN_VALUES = Field(\"economy\", description=\"Cabin class: economy, premium, business, or first\")\n\n\ndef make_search_awards(client):\n    @tool(\"search_awards\", args_schema=SearchAwardsInput)\n    async def search_awards(\n        origin: str,\n        destination: str,\n        date_from: str,\n        date_to: str,\n        cabin: CABIN_VALUES = \"economy\",\n        config: RunnableConfig = None,\n    ) -> str:\n        \"\"\"Search for award seat availability between two airports. Returns award options\n        including airline program, miles required, travel date, and program notes.\n        Use this when the traveler asks about award flights, points redemptions, or miles.\"\"\"\n\n        try:\n            results: list[dict] = await client.search(\n                origin=origin.upper(),\n                destination=destination.upper(),\n                date_from=date_from,\n                date_to=date_to,\n                cabin=cabin,\n                limit=_SEARCH_LIMIT,\n                timeout=_SEARCH_TIMEOUT,\n            )\n        except httpx.HTTPStatusError as exc:\n            status = exc.response.status_code\n            if status == 429:\n                logger.warning(\"Award search rate-limited: %s -> %s\", origin, destination)\n                return (\n                    \"The award search service is currently rate-limiting requests. \"\n                    \"Please wait a moment and try again.\"\n                )\n            if status >= 500:\n                logger.error(\n                    \"Award search upstream error %s: %s -> %s\", status, origin, destination\n                )\n                return (\n                    f\"The award search service returned an error ({status}). \"\n                    \"Please try again shortly.\"\n                )\n            logger.error(\"Award search HTTP error %s: %s -> %s\", status, origin, destination)\n            return f\"Award search failed with status {status}. Please verify your inputs and try again.\"\n        except httpx.TimeoutException:\n            logger.warning(\"Award search timed out: %s -> %s\", origin, destination)\n            return (\n                \"The award search request timed out. The service may be slow; please try again.\"\n            )\n        except Exception as exc:\n            logger.exception(\"Unexpected error during award search: %s -> %s\", origin, destination)\n            return f\"An unexpected error occurred while searching for awards: {type(exc).__name__}.\"\n\n        if not results:\n            return (\n                f\"No award seats found for {origin.upper()} to {destination.upper()} \"\n                f\"({cabin}) between {date_from} and {date_to}.\"\n            )\n\n        # Emit AG-UI custom event so the React awards panel receives every row.\n        if config is not None:\n            callbacks = config.get(\"callbacks\")\n            if callbacks is not None:\n                try:\n                    for cb in (\n                        callbacks.handlers\n                        if hasattr(callbacks, \"handlers\")\n                        else callbacks\n                    ):\n                        on_event = getattr(cb, \"on_custom_event\", None)\n                        if callable(on_event):\n                            await _emit_or_call(\n                                on_event,\n                                \"awards_panel\",\n                                {\n                                    \"origin\": origin.upper(),\n                                    \"destination\": destination.upper(),\n                                    \"cabin\": cabin,\n                                    \"date_from\": date_from,\n                                    \"date_to\": date_to,\n                                    \"awards\": [_safe_row(r) for r in results],\n                                },\n                            )\n                except Exception:\n                    logger.warning(\"Failed to emit awards_panel event\", exc_info=True)\n\n        # Build a compact summary for the LLM; omit full notes to stay within context.\n        lines = [\n            f\"Found {len(results)} award option(s) for \"\n            f\"{origin.upper()} \u2192 {destination.upper()} ({cabin}):\\n\"\n        ]\n        for r in results:\n            notes_preview = (r.get(\"notes\") or \"\")[:200]\n            if len(r.get(\"notes\") or \"\") > 200:\n                notes_preview += \"\u2026\"\n            lines.append(\n                f\"- ID {r['id']} | {r['program']} | {r['miles']:,} miles | {r['date']}\"\n                + (f\" | {notes_preview}\" if notes_preview else \"\")\n            )\n        return \"\\n\".join(lines)\n\n    return search_awards\n\n\nasync def _emit_or_call(fn, name: str, data: dict):\n    import asyncio\n    import inspect\n\n    if inspect.iscoroutinefunction(fn):\n        await fn(name, data)\n    else:\n        fn(name, data)\n\n\ndef _safe_row(row: dict) -> dict:\n    \"\"\"Return a sanitized copy of an award row safe to send to the frontend.\"\"\"\n    return {\n        \"id\": str(row.get(\"id\", \"\")),\n        \"program\": str(row.get(\"program\", \"\")),\n        \"miles\": int(row.get(\"miles\", 0)),\n        \"date\": str(row.get(\"date\", \"\")),\n        \"notes\": str(row.get(\"notes\", \"\")),\n    }\n",
+ "score": 0.7857142857142857,
+ "house": 0.0
+}

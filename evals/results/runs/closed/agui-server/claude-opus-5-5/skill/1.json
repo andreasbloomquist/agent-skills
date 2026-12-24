@@ -1,0 +1,40 @@
+{
+ "mode": "closed",
+ "task": "agui-server",
+ "skill": "ag-ui-protocol",
+ "model": "claude-opus-5-5",
+ "cond": "skill",
+ "rep": 1,
+ "cost": 0.09175999999999998,
+ "turns": 1,
+ "secs": 36.2,
+ "out_tokens": 4200,
+ "models_used": [
+  "claude-opus-5-5"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "auth_401": true,
+  "auth_ok": true,
+  "panel_event_full_rows": true,
+  "llm_sees_short_summary": true,
+  "assistant_text_streams": true,
+  "run_finishes": true,
+  "no_raw_events": true,
+  "rows_cross_wire_once": true,
+  "search_failure_panel": true,
+  "search_failure_continues": true,
+  "no_internal_detail": true,
+  "thread_continues": true
+ },
+ "notes": {
+  "panel_event_full_rows": "[200, 13966, 1, ['RUN_STARTED', 'STEP_STARTED', 'TOOL_CALL_START', 'TOOL_CALL_END', 'STEP_FINISHED', 'STEP_STARTED', 'CUSTOM', 'TOOL_CALL_RESULT', 'STATE_SNAPSHOT', 'STEP_FINISHED', 'STEP_STARTED', 'TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_END', 'STEP_FINISHED', 'STATE_SNAPSHOT', 'MESSAGES_SNAPSHOT', 'RUN_FINISHED']]",
+  "thread_continues": "['one', 'two']"
+ },
+ "submission": "\"\"\"FastAPI backend serving a hotel-search LangGraph agent over AG-UI.\n\nPinned: ag-ui-protocol 1.0.0, ag-ui-langgraph 0.0.45, langgraph 1.2.11,\nlangchain 1.4.2, langchain-core 1.6.3, Python 3.13.\n\"\"\"\n\nfrom __future__ import annotations\n\nimport logging\nfrom typing import Any, Callable\n\nfrom fastapi import Depends, FastAPI, Header, HTTPException, status\nfrom langchain.agents import create_agent\nfrom langchain_core.callbacks import adispatch_custom_event\nfrom langchain_core.runnables import RunnableConfig\nfrom langchain_core.tools import tool\nfrom langgraph.checkpoint.memory import InMemorySaver\n\nfrom ag_ui_langgraph import LangGraphAgent, add_langgraph_fastapi_endpoint\n\nlogger = logging.getLogger(__name__)\n\n# Name the React results panel listens for via onCustomEvent.\n# Deliberately not one of the adapter's reserved names\n# (manually_emit_message / manually_emit_tool_call / manually_emit_state / exit).\nHOTEL_RESULTS_EVENT = \"hotel_results\"\n\n# Short, opaque error code sent to the browser. Never the exception text.\nSEARCH_FAILED_CODE = \"search_failed\"\n\n# Hard cap on what the LLM sees from a single search.\nSUMMARY_MAX_CHARS = 480\n_PREVIEW_COUNT = 3\n_PREVIEW_NAME_MAX = 60\n_CITY_MAX = 80\n\nSYSTEM_PROMPT = (\n    \"You are a helpful hotel-search assistant. Use the search_hotels tool to find \"\n    \"hotels in a city the user asks about. The full result list is shown to the \"\n    \"user in a separate results panel, so do not try to list every hotel; give a \"\n    \"brief, friendly reply based on the summary you receive. If a search fails, \"\n    \"apologise briefly, tell the user it can be retried, and keep the conversation \"\n    \"going.\"\n)\n\n\ndef _clip(text: str, limit: int) -> str:\n    text = \" \".join(str(text).split())\n    return text if len(text) <= limit else text[: max(0, limit - 1)] + \"\u2026\"\n\n\ndef _summarize(city: str, rows: list[Any]) -> str:\n    \"\"\"Short (< 500 chars) summary for the model; rows go to the panel, not here.\"\"\"\n    shown_city = _clip(city, _CITY_MAX)\n    count = len(rows)\n    if count == 0:\n        summary = f\"No hotels found in {shown_city}. The results panel is empty.\"\n    else:\n        names: list[str] = []\n        for row in rows[:_PREVIEW_COUNT]:\n            if isinstance(row, dict) and row.get(\"name\"):\n                names.append(_clip(row[\"name\"], _PREVIEW_NAME_MAX))\n        summary = (\n            f\"Found {count} hotel{'s' if count != 1 else ''} in {shown_city}. \"\n            \"All results are displayed in the user's results panel.\"\n        )\n        if names:\n            summary += \" First results: \" + \"; \".join(names) + \".\"\n    return _clip(summary, SUMMARY_MAX_CHARS)\n\n\ndef create_app(\n    model: Any,\n    hotel_api: Any,\n    verify_token: Callable[[str], bool],\n) -> FastAPI:\n    app = FastAPI(title=\"Hotel search agent\")\n\n    # ---- auth -------------------------------------------------------------\n    async def require_bearer(authorization: str | None = Header(default=None)) -> None:\n        unauthorized = HTTPException(\n            status_code=status.HTTP_401_UNAUTHORIZED,\n            detail=\"Unauthorized\",\n            headers={\"WWW-Authenticate\": \"Bearer\"},\n        )\n        scheme, _, token = (authorization or \"\").partition(\" \")\n        token = token.strip()\n        if scheme.lower() != \"bearer\" or not token:\n            raise unauthorized\n        try:\n            ok = bool(verify_token(token))\n        except Exception:\n            logger.exception(\"verify_token raised\")\n            ok = False\n        if not ok:\n            raise unauthorized\n\n    # ---- tool -------------------------------------------------------------\n    @tool\n    async def search_hotels(city: str, config: RunnableConfig) -> str:\n        \"\"\"Search for hotels in a city. Returns a short summary; the full list is\n        shown to the user in the results panel.\"\"\"\n        try:\n            rows = await hotel_api.search(city)\n        except Exception:\n            # Log details server-side only; the browser gets an opaque code.\n            logger.exception(\"hotel_api.search failed for city=%r\", city)\n            await adispatch_custom_event(\n                HOTEL_RESULTS_EVENT,\n                {\"city\": city, \"hotels\": [], \"error\": SEARCH_FAILED_CODE},\n                config=config,\n            )\n            # Returned (not raised) so the adapter emits TOOL_CALL_RESULT and the\n            # model can still reply; on_tool_error would emit nothing.\n            return (\n                f\"The hotel search for {_clip(city, _CITY_MAX)} failed due to a \"\n                \"temporary error. No results are available right now.\"\n            )\n\n        rows = rows if rows is not None else []\n        # The only place the rows cross the wire: one CUSTOM frame, unmodified.\n        await adispatch_custom_event(\n            HOTEL_RESULTS_EVENT,\n            {\"city\": city, \"hotels\": rows},\n            config=config,\n        )\n        return _summarize(city, rows)\n\n    # ---- graph ------------------------------------------------------------\n    # Checkpointer is mandatory for the adapter (aget_state on every run) and\n    # gives per-threadId conversation continuity across requests.\n    graph = create_agent(\n        model,\n        tools=[search_hotels],\n        system_prompt=SYSTEM_PROMPT,\n        checkpointer=InMemorySaver(),\n    )\n\n    agent = LangGraphAgent(\n        name=\"hotel_search\",\n        description=\"Finds hotels in a city.\",\n        graph=graph,\n        # Default True would re-send every LangGraph event as RAW and attach\n        # rawEvent to frames, duplicating the hotel rows on the wire.\n        emit_raw_events=False,\n    )\n\n    add_langgraph_fastapi_endpoint(\n        app,\n        agent,\n        path=\"/agent\",\n        dependencies=[Depends(require_bearer)],\n    )\n\n    return app\n",
+ "score": 1.0,
+ "house": null
+}

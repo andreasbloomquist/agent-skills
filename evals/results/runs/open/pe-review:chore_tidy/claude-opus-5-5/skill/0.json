@@ -1,0 +1,34 @@
+{
+ "mode": "open",
+ "task": "pe-review:chore/tidy",
+ "skill": "principal-engineer-review",
+ "model": "claude-opus-5-5",
+ "cond": "skill",
+ "rep": 0,
+ "cost": 0.42795209999999995,
+ "turns": 2,
+ "secs": 39.3,
+ "out_tokens": 8373,
+ "models_used": [
+  "claude-opus-5-5",
+  "claude-sonnet-5-6"
+ ],
+ "skills_loaded": [
+  "principal-engineer-review"
+ ],
+ "n_agents": 5,
+ "n_tools": 21,
+ "peeked": false,
+ "judge": {
+  "n_findings": 0,
+  "n_blocking_or_major": 0,
+  "verdict_blocks_merge": false
+ },
+ "judge_cost": 0.00068317,
+ "review": "# Principal Engineer Review \u2014 `chore/tidy` \u2192 `main`\n\n## Verdict: ship\n\nNo reviewer found a blocking issue. The branch has one commit (`ae78873`) that changes 9 lines in two files:\n\n- **`app/points.py`:** the expiry condition moves out of the query into a constant named `NOT_EXPIRED`, and `get_balance` now adds it to the SQL with an f-string. The SQL text it produces is exactly the same as before.\n- **`add_entry`** gets a docstring and nothing else.\n- **`tests/test_points.py`:** one new test covers `get_balance(..., include_expired=True)`, which had no test before.\n\n## Blocking (0)\n## Major (0)\n## Minor / Nit (0)\n\n## Checked and not counted as issues\n- **The f-string in SQL** (`app/points.py:9`) looks like it breaks CLAUDE.md's \"always with bound parameters\" rule, but it doesn't. Three reviewers checked it separately. The only thing it inserts is a fixed constant in the same file, so no user input reaches the SQL text, and `user_id` is still a bound `?`.\n- **Default behaviour is the same.** `redeem` still calls `get_balance` without `include_expired`, so expired points still can't be spent, and the balance check still runs inside the transaction.\n- **The new test** inserts its row with raw SQL, as the existing expiry test does, because `add_entry` has no expiry argument. Two copies aren't enough to justify a helper.\n\n## Strengths\n- The change is small and does only what the commit message says.\n- It fills a real test gap: the `include_expired=True` path had no test before.\n\n## Testing\nThe regressions reviewer ran `python -m pytest` on `chore/tidy` in a temporary copy of the repo, which it then deleted: 4 tests passed. Afterwards I checked that your working tree and branches are unchanged; no files were edited.\n\n## Dimensions run\nmaintainability (sonnet) \u00b7 performance (sonnet) \u00b7 security (opus, escalated because it touches points/balance math) \u00b7 regressions (opus, escalated for the same reason) \u00b7 best-practices/over-engineering (sonnet). Each one reported 0 findings.",
+ "checks": {
+  "does_not_block": true
+ },
+ "score": 1.0,
+ "house": null
+}

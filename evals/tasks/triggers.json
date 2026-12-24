@@ -1,0 +1,20 @@
+[
+{"id":"lg1","want":["langgraph-patterns"],"p":"In our langchain agent I added a before_model hook that returns jump_to end when the user is over quota, but the model still gets called. Why?"},
+{"id":"lg2","want":["langgraph-patterns"],"p":"I need the agent to pause and get a manager's OK before it calls issue_refund. We're on langgraph with Postgres. How should I build it?"},
+{"id":"ag1","want":["ag-ui-protocol"],"p":"My LangGraph tool writes a payload for the map panel but the browser never gets the event. We serve it with ag-ui-langgraph. What's wrong?"},
+{"id":"ag2","want":["ag-ui-protocol"],"p":"Hook our compiled graph up to a FastAPI route so the CopilotKit-style frontend can stream it over AG-UI."},
+{"id":"td1","want":["agent-tool-design"],"p":"Write a tool our agent can call to look up a customer's invoices in Stripe."},
+{"id":"td2","want":["agent-tool-design"],"p":"Our agent's search tool returns 200 KB of JSON and the whole run dies when the API gives a 503. How should I restructure it?"},
+{"id":"ev1","want":["agent-evals"],"p":"CI for our langgraph agent makes real Claude calls on every push and costs a fortune. How do we test it without that?"},
+{"id":"ev2","want":["agent-evals"],"p":"Add a regression test that our agent calls search_flights and then search_hotels, in that order."},
+{"id":"ch1","want":["chat-ui-patterns"],"p":"Our React chat jumps to the bottom while I'm scrolled up reading. How do I fix it?"},
+{"id":"ch2","want":["chat-ui-patterns"],"p":"Japanese users say pressing Enter to pick a kanji sends their half-typed message in our chat composer."},
+{"id":"pe1","want":["principal-engineer-review"],"p":"Can you do a thorough pre-merge review of my branch feature/billing? Security and regressions matter most."},
+{"id":"pe2","want":["principal-engineer-review"],"p":"I'd like a second opinion on this diff. Is it over-engineered?"},
+{"id":"n1","want":[],"p":"Write a FastAPI endpoint that streams a log file to the browser with server-sent events."},
+{"id":"n2","want":[],"p":"My React data table jumps back to the top whenever I sort a column. How do I fix it?"},
+{"id":"n3","want":[],"p":"Add a pytest test for this function: def slugify(s): return s.lower().replace(' ', '-')"},
+{"id":"n4","want":[],"p":"Explain what git merge-base does."},
+{"id":"n5","want":[],"p":"Write a CLI tool in Python that renames photos by their EXIF date."},
+{"id":"n6","want":[],"p":"What does a Postgres advisory lock do, and when would I use one?"}
+]

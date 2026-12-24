@@ -36,6 +36,10 @@ Or copy any `skills/<name>/` directory into `~/.claude/skills/` or `~/.codex/ski
 2. Run `./link.sh` to symlink it into both runtimes.
 3. Test it: run an agent on a realistic task without the skill, record what it gets wrong, confirm the skill fixes it.
 
+## Evals
+
+[`evals/`](evals/README.md) checks what the skills claim against the installed packages and measures each skill with and without it, across models.
+
 ## License
 
 MIT

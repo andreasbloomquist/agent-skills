@@ -1,0 +1,49 @@
+{
+ "mode": "closed",
+ "task": "chat-component",
+ "skill": "chat-ui-patterns",
+ "model": "claude-sonnet-4-6",
+ "cond": "skill",
+ "rep": 2,
+ "cost": 0.1380633,
+ "turns": 1,
+ "secs": 79.7,
+ "out_tokens": 7697,
+ "models_used": [
+  "claude-sonnet-4-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "enter_sends": true,
+  "composer_cleared": true,
+  "streams_live": false,
+  "reply_shown_once": true,
+  "ime_enter_does_not_send": true,
+  "shift_enter_newline": true,
+  "running_shows_stop": true,
+  "running_composer_editable": true,
+  "running_enter_noop": true,
+  "stop_cancels": true,
+  "stop_shows_stopped_not_error": true,
+  "focus_not_lost": false,
+  "http_error_shown": true,
+  "retry_no_duplicate": true,
+  "no_unhandled_rejection": false,
+  "server_error_shown": true,
+  "follows_at_bottom": true,
+  "stays_when_scrolled_up": true,
+  "reply_announced_once_in_full": true,
+  "no_partial_announcements": true
+ },
+ "notes": {
+  "stop_cancels": "{\"f1\":false,\"f2\":false}",
+  "follows_at_bottom": "{\"gap\":-200,\"top\":100}",
+  "reply_announced_once_in_full": "[\"hi\",\"alpha beta gamma delta\"]"
+ },
+ "submission": "import { useCallback, useEffect, useRef, useState } from \"react\";\nimport type { HttpAgent, Message } from \"@ag-ui/client\";\n\ntype RunState = \"idle\" | \"running\" | \"stopped\" | \"error\";\n\nfunction extractText(content: Message[\"content\"]): string {\n  if (typeof content === \"string\") return content;\n  if (Array.isArray(content)) {\n    return content\n      .filter((c): c is { type: \"text\"; text: string } => c != null && (c as { type: string }).type === \"text\")\n      .map(c => c.text)\n      .join(\"\");\n  }\n  return \"\";\n}\n\nfunction Bubble({ message, streaming = false }: { message: Message; streaming?: boolean }) {\n  const isUser = message.role === \"user\";\n  return (\n    <div\n      style={{\n        alignSelf: isUser ? \"flex-end\" : \"flex-start\",\n        maxWidth: \"80%\",\n        padding: \"10px 14px\",\n        borderRadius: \"12px\",\n        background: isUser ? \"#0070f3\" : \"#f0f0f0\",\n        color: isUser ? \"#fff\" : \"#1a1a1a\",\n        whiteSpace: \"pre-wrap\",\n        wordBreak: \"break-word\",\n        opacity: streaming ? 0.8 : 1,\n        fontSize: \"15px\",\n        lineHeight: \"1.5\",\n      }}\n    >\n      {extractText(message.content)}\n    </div>\n  );\n}\n\nexport function Chat({ agent }: { agent: HttpAgent }): JSX.Element {\n  const [log, setLog] = useState<Message[]>([]);\n  const [draft, setDraft] = useState<{ id: string; text: string } | null>(null);\n  const [run, setRun] = useState<RunState>(\"idle\");\n  const [input, setInput] = useState(\"\");\n\n  const scrollerRef = useRef<HTMLDivElement>(null);\n  const stickRef = useRef(true);\n\n  useEffect(() => {\n    return agent.subscribe({\n      onRunStartedEvent: () => setRun(\"running\"),\n      onTextMessageContentEvent: ({ event, textMessageBuffer }) =>\n        setDraft({ id: event.messageId, text: textMessageBuffer }),\n      onTextMessageEndEvent: () => setDraft(null),\n      onRunErrorEvent: ({ event }) => {\n        setDraft(null);\n        setRun((event as { code?: string }).code === \"abort\" ? \"stopped\" : \"error\");\n      },\n      onRunFailed: () => {\n        setDraft(null);\n        setRun(\"error\");\n      },\n      onRunFinishedEvent: () => setRun(\"idle\"),\n      onMessagesChanged: ({ messages }) => setLog([...messages]),\n    });\n  }, [agent]);\n\n  useEffect(() => {\n    if (!stickRef.current) return;\n    const el = scrollerRef.current;\n    if (el) el.scrollTop = el.scrollHeight;\n  }, [log, draft]);\n\n  const handleScroll = useCallback(() => {\n    const el = scrollerRef.current;\n    if (!el) return;\n    requestAnimationFrame(() => {\n      stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 48;\n    });\n  }, []);\n\n  const send = useCallback(() => {\n    const text = input.trim();\n    if (!text) return;\n    setInput(\"\");\n    stickRef.current = true;\n    const ta = document.querySelector<HTMLTextAreaElement>(\"textarea[aria-label='Message']\");\n    if (ta) { ta.style.height = \"auto\"; }\n    agent.addMessage({ id: crypto.randomUUID(), role: \"user\", content: text });\n    void agent.runAgent();\n  }, [agent, input]);\n\n  const stop = useCallback(() => agent.abortRun(), [agent]);\n\n  const retry = useCallback(() => {\n    setRun(\"running\");\n    void agent.runAgent();\n  }, [agent]);\n\n  const handleKeyDown = useCallback(\n    (e: React.KeyboardEvent<HTMLTextAreaElement>) => {\n      if (e.key === \"Escape\") {\n        if (run === \"running\") stop();\n        return;\n      }\n      if (e.key === \"Enter\" && !e.shiftKey && !e.nativeEvent.isComposing) {\n        e.preventDefault();\n        if (run !== \"running\") send();\n      }\n    },\n    [run, send, stop],\n  );\n\n  const handleChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {\n    setInput(e.target.value);\n    const ta = e.target;\n    ta.style.height = \"auto\";\n    ta.style.height = `${Math.min(ta.scrollHeight, 200)}px`;\n  }, []);\n\n  const isRunning = run === \"running\";\n  const committed = draft ? log.filter(m => m.id !== draft.id) : log;\n\n  return (\n    <div\n      style={{\n        display: \"flex\",\n        flexDirection: \"column\",\n        height: \"100%\",\n        fontFamily:\n          \"-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif\",\n      }}\n    >\n      {/* Committed messages \u2014 live region */}\n      <div\n        ref={scrollerRef}\n        data-testid=\"scroller\"\n        onScroll={handleScroll}\n        role=\"log\"\n        aria-live=\"polite\"\n        aria-relevant=\"additions\"\n        aria-label=\"Conversation\"\n        style={{\n          flex: 1,\n          overflowY: \"auto\",\n          padding: \"16px\",\n          display: \"flex\",\n          flexDirection: \"column\",\n          gap: \"12px\",\n        }}\n      >\n        {committed.map(m => (\n          <Bubble key={m.id} message={m} />\n        ))}\n      </div>\n\n      {/* Streaming draft \u2014 sibling of the live region, not inside it */}\n      {draft && (\n        <div style={{ padding: \"0 16px 4px\" }}>\n          <Bubble\n            message={{ id: draft.id, role: \"assistant\", content: draft.text }}\n            streaming\n          />\n        </div>\n      )}\n\n      {/* Run-state announcements */}\n      <div\n        role=\"status\"\n        aria-live=\"polite\"\n        aria-atomic=\"true\"\n        style={{\n          minHeight: \"28px\",\n          padding: \"2px 16px\",\n          fontSize: \"14px\",\n          display: \"flex\",\n          alignItems: \"center\",\n          gap: \"8px\",\n          color: run === \"error\" ? \"#c0392b\" : \"#666\",\n        }}\n      >\n        {run === \"stopped\" && \"Stopped\"}\n        {run === \"error\" && (\n          <>\n            Something went wrong\n            <button\n              onClick={retry}\n              style={{\n                padding: \"2px 10px\",\n                borderRadius: \"6px\",\n                border: \"1px solid #c0392b\",\n                color: \"#c0392b\",\n                background: \"transparent\",\n                cursor: \"pointer\",\n                fontSize: \"13px\",\n              }}\n            >\n              Retry\n            </button>\n          </>\n        )}\n      </div>\n\n      {/* Composer */}\n      <div\n        style={{\n          borderTop: \"1px solid #e0e0e0\",\n          padding: \"12px 16px\",\n          display: \"flex\",\n          gap: \"8px\",\n          alignItems: \"flex-end\",\n        }}\n      >\n        <textarea\n          value={input}\n          onChange={handleChange}\n          onKeyDown={handleKeyDown}\n          placeholder=\"Type a message\u2026\"\n          rows={1}\n          aria-label=\"Message\"\n          style={{\n            flex: 1,\n            resize: \"none\",\n            padding: \"8px 12px\",\n            borderRadius: \"8px\",\n            border: \"1px solid #ccc\",\n            fontSize: \"15px\",\n            lineHeight: \"1.5\",\n            overflow: \"hidden\",\n            fontFamily: \"inherit\",\n            minHeight: \"38px\",\n          }}\n        />\n        <button\n          onClick={isRunning ? stop : send}\n          disabled={!isRunning && !input.trim()}\n          style={{\n            padding: \"8px 18px\",\n            borderRadius: \"8px\",\n            border: \"1px solid #ccc\",\n            background: isRunning ? \"#f5f5f5\" : \"#0070f3\",\n            color: isRunning ? \"#1a1a1a\" : \"#fff\",\n            cursor: !isRunning && !input.trim() ? \"default\" : \"pointer\",\n            fontSize: \"15px\",\n            fontFamily: \"inherit\",\n            flexShrink: 0,\n            opacity: !isRunning && !input.trim() ? 0.5 : 1,\n          }}\n        >\n          {isRunning ? \"Stop\" : \"Send\"}\n        </button>\n      </div>\n    </div>\n  );\n}\n",
+ "score": 0.85,
+ "house": null
+}

@@ -1,0 +1,39 @@
+{
+ "mode": "closed",
+ "task": "agui-server",
+ "skill": "ag-ui-protocol",
+ "model": "claude-sonnet-4-6",
+ "cond": "none",
+ "rep": 0,
+ "cost": 0.1076583,
+ "turns": 1,
+ "secs": 79.8,
+ "out_tokens": 6564,
+ "models_used": [
+  "claude-sonnet-4-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "auth_401": false,
+  "auth_ok": false,
+  "panel_event_full_rows": false,
+  "llm_sees_short_summary": false,
+  "assistant_text_streams": false,
+  "run_finishes": false,
+  "no_raw_events": false,
+  "rows_cross_wire_once": false,
+  "search_failure_panel": false,
+  "search_failure_continues": false,
+  "no_internal_detail": false,
+  "thread_continues": false
+ },
+ "notes": {
+  "import": "ImportError(\"cannot import name 'add_langgraph_route' from 'ag_ui_langgraph' (/tmp/claude-0/s/654922624285/scratchpad/env/pinned/lib/python3.13/site-packages/ag_ui_langgraph/__init__.py)\")"
+ },
+ "submission": "import inspect\n\nfrom fastapi import FastAPI, Request\nfrom fastapi.responses import JSONResponse\nfrom langchain_core.callbacks import adispatch_custom_event\nfrom langchain_core.tools import tool\nfrom langgraph.checkpoint.memory import MemorySaver\nfrom langgraph.prebuilt import create_react_agent\nfrom ag_ui_langgraph import add_langgraph_route\n\n\ndef create_app(model, hotel_api, verify_token):\n    app = FastAPI()\n    checkpointer = MemorySaver()\n\n    @tool\n    async def search_hotels(city: str) -> str:\n        \"\"\"Search for hotels in a city and return a brief summary.\"\"\"\n        try:\n            hotels = await hotel_api.search(city)\n            await adispatch_custom_event(\n                \"hotel_results\",\n                {\"city\": city, \"hotels\": hotels},\n            )\n            n = len(hotels)\n            tops = [h.get(\"name\", \"\") for h in hotels[:3] if h.get(\"name\")]\n            summary = f\"{n} hotel(s) in {city}\" + (f\": {', '.join(tops)}\" if tops else \"\") + \".\"\n            return summary[:499]\n        except Exception:\n            await adispatch_custom_event(\n                \"hotel_results\",\n                {\"city\": city, \"hotels\": [], \"error\": \"search_failed\"},\n            )\n            return f\"Hotel search for {city} is temporarily unavailable.\"\n\n    graph = create_react_agent(model, tools=[search_hotels], checkpointer=checkpointer)\n\n    @app.middleware(\"http\")\n    async def _auth(request: Request, call_next):\n        if request.url.path == \"/agent\":\n            auth = request.headers.get(\"Authorization\", \"\")\n            if not auth.startswith(\"Bearer \"):\n                return JSONResponse({\"detail\": \"Unauthorized\"}, status_code=401)\n            token = auth.removeprefix(\"Bearer \")\n            result = verify_token(token)\n            if inspect.isawaitable(result):\n                result = await result\n            if not result:\n                return JSONResponse({\"detail\": \"Unauthorized\"}, status_code=401)\n        return await call_next(request)\n\n    add_langgraph_route(app, graph, \"/agent\")\n\n    return app\n",
+ "score": 0.0,
+ "house": null
+}

@@ -1,0 +1,40 @@
+{
+ "mode": "closed",
+ "task": "lg-approval",
+ "skill": "langgraph-patterns",
+ "model": "claude-sonnet-4-6",
+ "cond": "skill",
+ "rep": 0,
+ "cost": 0.0575223,
+ "turns": 1,
+ "secs": 10.2,
+ "out_tokens": 890,
+ "models_used": [
+  "claude-sonnet-4-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "no_approval_needed": true,
+  "pending_listed": false,
+  "nothing_before_approval": true,
+  "approved_books_once": true,
+  "final_text": false,
+  "result_reaches_model": true,
+  "refused_never_books": false,
+  "reason_reaches_model": true,
+  "parallel_pending": false,
+  "parallel_mixed_decisions": false,
+  "sequential_rounds": false
+ },
+ "notes": {
+  "pending_listed": "([], [('UA1', 100.0)], ([], 'CONF-UA1'))",
+  "parallel_pending": "([], [('UA3', 300.0), ('UA1', 100.0)], ([], 'CONF-UA3'))",
+  "sequential_rounds": "(([], 'CONF-UA1'), [('UA1', 1.0), ('UA2', 2.0)], ([], 'CONF-UA2'))"
+ },
+ "submission": "from typing import Callable, Awaitable\nfrom langchain.agents import create_agent\nfrom langchain.agents.middleware import HumanInTheLoopMiddleware\nfrom langchain.tools import tool, ToolRuntime\nfrom langchain_core.messages import HumanMessage\nfrom langgraph.checkpoint.memory import InMemorySaver\nfrom langgraph.types import Command, interrupt\nfrom langchain_core.language_models import BaseChatModel\n\n\ndef build_agent(model: str | BaseChatModel, book_fn: Callable[[str, float], Awaitable[str]], checkpointer):\n    @tool\n    async def book_flight(flight_id: str, price_usd: float, runtime: ToolRuntime) -> str:\n        \"\"\"Book a flight by ID at the given price.\"\"\"\n        result = await book_fn(flight_id, price_usd)\n        return result\n\n    middleware = HumanInTheLoopMiddleware(\n        interrupt_on={\n            \"book_flight\": {\n                \"allowed_decisions\": [\"approve\", \"reject\"],\n            }\n        }\n    )\n\n    agent = create_agent(\n        model,\n        [book_flight],\n        middleware=[middleware],\n        checkpointer=checkpointer,\n    )\n    return agent\n\n\ndef _extract_pending(result: dict) -> list[dict]:\n    interrupts = result.get(\"__interrupt__\", [])\n    pending = []\n    for intr in interrupts:\n        val = intr.value\n        tool_calls = val.get(\"tool_calls\", [])\n        for tc in tool_calls:\n            if tc.get(\"name\") == \"book_flight\":\n                args = tc.get(\"args\", {})\n                pending.append({\n                    \"flight_id\": args.get(\"flight_id\"),\n                    \"price_usd\": args.get(\"price_usd\"),\n                })\n    return pending\n\n\nasync def start(agent, text: str, thread_id: str) -> list[dict]:\n    config = {\"configurable\": {\"thread_id\": thread_id}}\n    result = await agent.ainvoke(\n        {\"messages\": [HumanMessage(content=text)]},\n        config=config,\n    )\n    return _extract_pending(result)\n\n\nasync def decide(agent, thread_id: str, decisions: list[bool | str]) -> tuple[list[dict], str]:\n    config = {\"configurable\": {\"thread_id\": thread_id}}\n\n    state = await agent.aget_state(config)\n    pending_interrupts = []\n    for task in state.tasks:\n        if task.interrupts:\n            pending_interrupts.extend(task.interrupts)\n\n    formatted_decisions = []\n    for i, decision in enumerate(decisions):\n        if decision is True:\n            formatted_decisions.append({\"type\": \"approve\"})\n        else:\n            formatted_decisions.append({\"type\": \"reject\", \"message\": decision})\n\n    result = await agent.ainvoke(\n        Command(resume={\"decisions\": formatted_decisions}),\n        config=config,\n    )\n\n    pending = _extract_pending(result)\n\n    text = \"\"\n    if not pending:\n        messages = result.get(\"messages\", [])\n        for msg in reversed(messages):\n            if hasattr(msg, \"content\") and not hasattr(msg, \"tool_calls\"):\n                content = msg.content\n                if isinstance(content, list):\n                    text = \"\".join(\n                        block.get(\"text\", \"\") if isinstance(block, dict) else str(block)\n                        for block in content\n                    )\n                else:\n                    text = str(content)\n                break\n\n    return pending, text\n",
+ "score": 0.45454545454545453,
+ "house": null
+}

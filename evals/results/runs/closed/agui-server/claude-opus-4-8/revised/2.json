@@ -1,0 +1,40 @@
+{
+ "mode": "closed",
+ "task": "agui-server",
+ "skill": "ag-ui-protocol",
+ "model": "claude-opus-4-8",
+ "cond": "revised",
+ "rep": 2,
+ "cost": 0.100861,
+ "turns": 1,
+ "secs": 33.0,
+ "out_tokens": 2965,
+ "models_used": [
+  "claude-opus-4-8"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "auth_401": true,
+  "auth_ok": true,
+  "panel_event_full_rows": true,
+  "llm_sees_short_summary": true,
+  "assistant_text_streams": true,
+  "run_finishes": true,
+  "no_raw_events": true,
+  "rows_cross_wire_once": true,
+  "search_failure_panel": true,
+  "search_failure_continues": true,
+  "no_internal_detail": true,
+  "thread_continues": true
+ },
+ "notes": {
+  "panel_event_full_rows": "[200, 14417, 1, ['RUN_STARTED', 'STEP_STARTED', 'TOOL_CALL_START', 'TOOL_CALL_END', 'STATE_SNAPSHOT', 'STEP_FINISHED', 'STEP_STARTED', 'CUSTOM', 'TOOL_CALL_RESULT', 'STATE_SNAPSHOT', 'STEP_FINISHED', 'STEP_STARTED', 'TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_END', 'STATE_SNAPSHOT', 'STEP_FINISHED', 'STATE_SNAPSHOT', 'MESSAGES_SNAPSHO",
+  "thread_continues": "['one', 'two']"
+ },
+ "submission": "\"\"\"FastAPI backend serving a hotel-search LangGraph agent over AG-UI.\"\"\"\n\nfrom __future__ import annotations\n\nfrom fastapi import Depends, FastAPI, HTTPException\nfrom fastapi.security import HTTPAuthorizationCredentials, HTTPBearer\n\nfrom langchain_core.callbacks.manager import adispatch_custom_event\nfrom langchain_core.tools import tool\n\nfrom langgraph.checkpoint.memory import MemorySaver\nfrom langgraph.graph import END, START, MessagesState, StateGraph\nfrom langgraph.prebuilt import ToolNode, tools_condition\n\nfrom ag_ui_langgraph import LangGraphAgent, add_langgraph_fastapi_endpoint\n\n\ndef create_app(model, hotel_api, verify_token):\n    app = FastAPI()\n\n    # --- authentication -----------------------------------------------------\n    bearer = HTTPBearer(auto_error=False)\n\n    async def auth(\n        credentials: HTTPAuthorizationCredentials | None = Depends(bearer),\n    ) -> None:\n        if credentials is None or not verify_token(credentials.credentials):\n            raise HTTPException(status_code=401, detail=\"Unauthorized\")\n\n    # --- tool ---------------------------------------------------------------\n    @tool\n    async def search_hotels(city: str) -> str:\n        \"\"\"Search for hotels in the given city and show them in the results panel.\"\"\"\n        try:\n            hotels = await hotel_api.search(city)\n        except Exception:\n            # Keep the conversation alive: tell the panel it failed with a short\n            # code, hand the model a brief note, and let the run finish normally.\n            # No internal error detail crosses the wire.\n            await adispatch_custom_event(\n                \"hotel_results\",\n                {\"city\": city, \"hotels\": [], \"error\": \"search_failed\"},\n            )\n            return (\n                f\"The hotel search for {city} is temporarily unavailable. \"\n                \"Apologize briefly and invite the user to try again.\"\n            )\n\n        # Every row crosses the wire exactly once, here, out of graph state.\n        await adispatch_custom_event(\n            \"hotel_results\",\n            {\"city\": city, \"hotels\": hotels},\n        )\n\n        # The model only ever sees this short summary (well under 500 chars).\n        return (\n            f\"Found {len(hotels)} hotel(s) in {city}. \"\n            \"The full list is displayed in the results panel for the user.\"\n        )\n\n    # --- graph --------------------------------------------------------------\n    model_with_tools = model.bind_tools([search_hotels])\n\n    async def call_model(state: MessagesState) -> dict:\n        response = await model_with_tools.ainvoke(state[\"messages\"])\n        return {\"messages\": [response]}\n\n    builder = StateGraph(MessagesState)\n    builder.add_node(\"model\", call_model)\n    builder.add_node(\"tools\", ToolNode([search_hotels]))\n    builder.add_edge(START, \"model\")\n    builder.add_conditional_edges(\n        \"model\", tools_condition, {\"tools\": \"tools\", END: END}\n    )\n    builder.add_edge(\"tools\", \"model\")\n\n    # Checkpointer lets conversations continue across requests by threadId.\n    graph = builder.compile(checkpointer=MemorySaver())\n\n    # --- AG-UI endpoint -----------------------------------------------------\n    # emit_raw_events=False keeps the stream lean for mobile clients.\n    agent = LangGraphAgent(name=\"hotel-search\", graph=graph, emit_raw_events=False)\n    add_langgraph_fastapi_endpoint(\n        app, agent, path=\"/agent\", dependencies=[Depends(auth)]\n    )\n\n    return app\n",
+ "score": 1.0,
+ "house": null
+}

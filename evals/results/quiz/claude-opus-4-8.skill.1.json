@@ -1,0 +1,33 @@
+{
+ "model": "claude-opus-4-8",
+ "cond": "skill",
+ "rep": 1,
+ "correct": {
+  "dispatch": true,
+  "reserved": true,
+  "stream_writer": true,
+  "no_cp": true,
+  "thinking": true,
+  "raw_default": true,
+  "fake_cycle": true,
+  "rec_limit": false,
+  "fake_bind": true,
+  "artifact": false,
+  "tool_raise": true,
+  "tool_badargs": true,
+  "http500": false,
+  "abort_event": true,
+  "buffer": false,
+  "abort": true,
+  "tool_end": true,
+  "partial": true,
+  "pg_saver": true,
+  "goto_wrap": true,
+  "adhoc": true,
+  "jump_silent": true,
+  "no_thread": true,
+  "create_react": true,
+  "memorysaver": false
+ },
+ "cost": 0.44569499999999995
+}

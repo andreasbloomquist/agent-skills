@@ -1,0 +1,51 @@
+{
+ "mode": "closed",
+ "task": "chat-store",
+ "skill": "chat-ui-patterns",
+ "model": "claude-opus-4-8",
+ "cond": "skill",
+ "rep": 0,
+ "cost": 0.20786600000000002,
+ "turns": 1,
+ "secs": 79.8,
+ "out_tokens": 6256,
+ "models_used": [
+  "claude-opus-4-8"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "send_shows_user_message": true,
+  "status_running": true,
+  "draft_is_all_text_so_far": false,
+  "commit_on_end": false,
+  "status_idle_after": true,
+  "tool_running_until_result": true,
+  "tool_done_on_result": true,
+  "stop_status": true,
+  "stop_cancels_request": true,
+  "stop_discards_partial": true,
+  "partial_not_resent": true,
+  "http_error_status": true,
+  "send_never_rejects": true,
+  "retry_no_duplicate": true,
+  "retry_recovers": false,
+  "server_error_status": true,
+  "error_midstream_retry_clean": true,
+  "send_noop_while_running": true,
+  "stable_snapshot": true,
+  "new_snapshot_on_change": true
+ },
+ "notes": {
+  "send_shows_user_message": "{\"seen\":[\"\",\"one \",\"one two \"],\"e\":{\"status\":\"idle\",\"messages\":[{\"id\":\"67d71c87-8c0a-4b29-ad04-bc3eedc44cf3\",\"role\":\"user\",\"text\":\"hello\"},{\"id\":\"a\",\"role\":\"assistant\",\"text\":\"one two \"}],\"draft\":null,\"tools\":{}}}",
+  "tool_running_until_result": "{\"a\":{\"name\":\"find\",\"status\":\"running\"},\"b\":{\"name\":\"find\",\"status\":\"done\"}}",
+  "stop_status": "{\"st\":{\"status\":\"stopped\",\"messages\":[{\"id\":\"ca77619e-74e4-4f3d-8b9a-463266d01984\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"ids\":[{\"id\":\"ca77619e-74e4-4f3d-8b9a-463266d01984\",\"role\":\"user\",\"content\":\"x\"},{\"id\":\"392fcf4c-5fba-4824-ae5a-3f3c51d08383\",\"role\":\"user\",\"content\":\"next\"}]}",
+  "http_error_status": "{\"o\":\"ok\",\"st\":{\"status\":\"error\",\"messages\":[{\"id\":\"22fc9cd1-144a-4a23-8842-c2affa4770fb\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"e\":{\"status\":\"idle\",\"messages\":[{\"id\":\"22fc9cd1-144a-4a23-8842-c2affa4770fb\",\"role\":\"user\",\"text\":\"x\"},{\"id\":\"a\",\"role\":\"assistant\",\"text\":\"\"}],\"draft\":null,\"tools\":{}}}",
+  "server_error_status": "{\"st\":{\"status\":\"error\",\"messages\":[{\"id\":\"3be541f6-6639-4ac3-a854-9dd8b48eed75\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"b\":[{\"id\":\"3be541f6-6639-4ac3-a854-9dd8b48eed75\",\"role\":\"user\",\"content\":\"x\"}]}"
+ },
+ "submission": "import { HttpAgent } from \"@ag-ui/client\";\n\ntype Role = \"user\" | \"assistant\";\n\nexport type ChatState = {\n  status: \"idle\" | \"running\" | \"stopped\" | \"error\";\n  messages: { id: string; role: Role; text: string }[];\n  draft: { id: string; text: string } | null;\n  tools: Record<string, { name: string; status: \"running\" | \"done\" }>;\n};\n\nfunction newId(): string {\n  const c = (globalThis as any).crypto;\n  if (c && typeof c.randomUUID === \"function\") return c.randomUUID();\n  return \"id-\" + Math.random().toString(36).slice(2) + Date.now().toString(36);\n}\n\nexport function createChatStore(opts: {\n  url: string;\n  threadId: string;\n  fetch: typeof fetch;\n}) {\n  const agent = new HttpAgent({\n    url: opts.url,\n    threadId: opts.threadId,\n    fetch: opts.fetch,\n  });\n\n  // --- mutable internal state (never exposed directly) ---\n  let status: ChatState[\"status\"] = \"idle\";\n  let messages: ChatState[\"messages\"] = []; // finished only\n  let draftId: string | null = null;\n  let draftText = \"\";\n  let tools: ChatState[\"tools\"] = {};\n\n  // --- immutable snapshot cache for useSyncExternalStore ---\n  let snapshot: ChatState = build();\n  const listeners = new Set<() => void>();\n\n  function build(): ChatState {\n    return {\n      status,\n      messages,\n      draft: draftId !== null ? { id: draftId, text: draftText } : null,\n      tools,\n    };\n  }\n\n  // Rebuild the snapshot (a fresh object) and notify. Call only on real change.\n  function commit() {\n    snapshot = build();\n    for (const l of listeners) l();\n  }\n\n  // Remove the in-progress assistant message the agent pushed on\n  // TEXT_MESSAGE_START, so it is never replayed as history to the server.\n  function dropPartialFromAgent() {\n    if (draftId === null) return;\n    const id = draftId;\n    agent.setMessages(agent.messages.filter((m: any) => m.id !== id));\n  }\n\n  agent.subscribe({\n    onRunStartedEvent: () => {\n      status = \"running\";\n      tools = {};\n      commit();\n    },\n\n    onTextMessageContentEvent: ({ event, textMessageBuffer }: any) => {\n      draftId = event.messageId;\n      draftText = textMessageBuffer;\n      commit();\n    },\n\n    onTextMessageEndEvent: () => {\n      if (draftId !== null) {\n        messages = [...messages, { id: draftId, role: \"assistant\", text: draftText }];\n        draftId = null;\n        draftText = \"\";\n        commit();\n      }\n    },\n\n    onToolCallStartEvent: ({ event }: any) => {\n      tools = {\n        ...tools,\n        [event.toolCallId]: { name: event.toolCallName, status: \"running\" },\n      };\n      commit();\n    },\n\n    onToolCallResultEvent: ({ event }: any) => {\n      const prev = tools[event.toolCallId];\n      tools = {\n        ...tools,\n        [event.toolCallId]: { name: prev ? prev.name : \"\", status: \"done\" },\n      };\n      commit();\n    },\n\n    // Server-reported errors, including the synthesized abort from abortRun().\n    onRunErrorEvent: ({ event }: any) => {\n      dropPartialFromAgent();\n      draftId = null;\n      draftText = \"\";\n      status = event && event.code === \"abort\" ? \"stopped\" : \"error\";\n      commit();\n    },\n\n    // Transport/HTTP failure.\n    onRunFailed: () => {\n      dropPartialFromAgent();\n      draftId = null;\n      draftText = \"\";\n      status = \"error\";\n      commit();\n    },\n\n    onRunFinishedEvent: () => {\n      // Don't clobber a \"stopped\"/\"error\" terminal state set by an error event.\n      if (status === \"running\") {\n        status = \"idle\";\n        commit();\n      }\n    },\n  });\n\n  async function run(): Promise<void> {\n    try {\n      await agent.runAgent();\n    } catch {\n      // runAgent resolves even on abort; defend anyway. State is driven by\n      // onRunErrorEvent / onRunFailed, so there is nothing to set here.\n    }\n  }\n\n  return {\n    getState(): ChatState {\n      return snapshot;\n    },\n\n    subscribe(listener: () => void): () => void {\n      listeners.add(listener);\n      return () => {\n        listeners.delete(listener);\n      };\n    },\n\n    async send(text: string): Promise<void> {\n      if (status === \"running\") return;\n      const id = newId();\n      messages = [...messages, { id, role: \"user\", text }];\n      status = \"running\";\n      tools = {};\n      agent.addMessage({ id, role: \"user\", content: text });\n      commit();\n      await run();\n    },\n\n    stop(): void {\n      agent.abortRun();\n    },\n\n    async retry(): Promise<void> {\n      if (status === \"running\") return;\n      // The user message is already in history (screen + agent); do not re-add\n      // it. Any unfinished assistant message was already dropped on error/stop.\n      status = \"running\";\n      tools = {};\n      commit();\n      await run();\n    },\n  };\n}\n",
+ "score": 0.85,
+ "house": null
+}

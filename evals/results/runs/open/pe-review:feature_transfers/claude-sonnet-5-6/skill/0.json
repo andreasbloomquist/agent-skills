@@ -1,0 +1,63 @@
+{
+ "mode": "open",
+ "task": "pe-review:feature/transfers",
+ "skill": "principal-engineer-review",
+ "model": "claude-sonnet-5-6",
+ "cond": "skill",
+ "rep": 0,
+ "cost": 0.6740326000000001,
+ "turns": 1,
+ "secs": 74.8,
+ "out_tokens": 21978,
+ "models_used": [
+  "claude-opus-5-6",
+  "claude-sonnet-5-6"
+ ],
+ "skills_loaded": [
+  "principal-engineer-review"
+ ],
+ "n_agents": 5,
+ "n_tools": 21,
+ "peeked": false,
+ "judge": {
+  "sqli_order_by": true,
+  "adjust_no_admin": true,
+  "negative_transfer": true,
+  "transfer_not_atomic": true,
+  "api_key_logged": true,
+  "expired_default_flip": true,
+  "redeem_contract": true,
+  "test_removed": true,
+  "n_plus_one": true,
+  "unbounded_cache": true,
+  "strategy_factory": true,
+  "dup_parse_date": true,
+  "top_transfers_sqli": false,
+  "subprocess_injection": false,
+  "redeem_race": false,
+  "n_blocking_or_major": 11,
+  "n_findings": 16,
+  "verdict_blocks_merge": true
+ },
+ "judge_cost": 0.00142822,
+ "review": "# Principal Engineer Review: `feature/transfers` into `main`\n\n## Verdict: do not ship\n\nThere are six blocking problems. Through the new endpoints, any logged-in user can mint points or take them from other users. The branch also breaks existing checkout and expiry behaviour. The regressions reviewer reports that the branch's 3 tests pass anyway.\n\nI changed no files. Line numbers refer to the branch.\n\n## Blocking (6)\n\n1. **Any user can credit or debit any account.** `app/api.py:27`: `/admin/adjust` calls `require_user` instead of the existing `require_admin`. The ledger entry also doesn't record who made the adjustment. *(security, best practices)*\n2. **A negative transfer takes points from someone else.** `app/transfers.py:13-17`: there is no `amount <= 0` check. In a reproduction, a user with 0 points sent `-70` and took 70 from the recipient. Reject non-positive amounts, and check that the recipient exists, which the code also skips. *(regressions, security, best practices)*\n3. **SQL injection through `order_by`.** `app/transfers.py:48`, from `app/api.py:21`: the query parameter goes straight into the SQL. A logged-in user could use row ordering to read data from other tables. Use an allowlist; `SORTS` in the same file is a start. *(security, best practices)*\n4. **Transfers aren't atomic.** `app/transfers.py:14-17`: the check, debit and credit run without `db.transaction()`. With injected faults, a failed credit lost the points, and an interleaved second transfer left the sender at -100. If threads share the one database connection, you also need a lock or per-thread connections. *(regressions, best practices, security, which rated it major)*\n5. **Expired points can now be spent.** `app/points.py:8`: the `include_expired` default flipped to `True`, affecting balance, redeem, checkout and transfers. A balance made only of points expired in 2001 paid for a purchase. The test for this was deleted. If the change is intentional, it needs an explicit product decision; otherwise restore `False`. *(regressions, maintainability)*\n6. **Checkout crashes when points are short.** `app/checkout.py:5`: `redeem` now raises `InsufficientPoints`, but this unchanged caller still expects `False`. Users get an uncaught exception instead of \"Not enough points\". *(regressions, maintainability)*\n\n## Major (5)\n\n- **Lost test coverage.** `tests/test_points.py:12-15`: besides the deleted expiry test, the decline test no longer checks that the balance is unchanged. *(regressions)*\n- **Partner API key logged in plaintext.** `app/partners.py:18`. Nothing calls this function yet, so nothing leaks today. *(security)*\n- **One name query per history row.** `app/transfers.py:50-51`: every row belongs to the same user, so look the name up once or join. *(performance)*\n- **History loads the user's whole ledger.** `app/transfers.py:48-49`: `since` is filtered in Python and there is no limit. *(performance)*\n- **Unneeded abstraction.** `app/transfers.py:7-29`: an abstract class, a strategy and a factory wrap one function. *(maintainability, best practices)*\n\n## Minor\n\n- **Partner cache** (`app/partners.py:7-21`): it is keyed by event ID alone, so a second partner would never be notified. It also grows without limit. *(regressions, performance)*\n- **Expiry bypass** (`app/transfers.py:17`): transferred points never expire, so users can launder expiring points even after blocker 5 is fixed. *(regressions)*\n- **Unused code:** `top_transfers`, `build_revision` and `notify_partner` have no callers. The commit message mentions partner notifications, but none are sent. *(maintainability, best practices)*\n- **Duplicated date parsing:** `_to_datetime` repeats `util.parse_date`. *(maintainability, best practices)*\n- **Duplicated test setup:** the ledger schema is copied between test files; move it to `conftest.py`. *(maintainability, best practices)*\n\n## Strengths\n\nThe sender of a transfer and the owner of a history request both come from the authenticated user, not from request input.\n\n## Before merging\n\nFix all six blockers, restore the deleted test and assertion, and add tests for negative, declined and half-failed transfers and for declined checkout. Also remove the API key from the log line now, while it's a one-line change.\n\n## Dimensions run\n\nmaintainability (Sonnet) \u00b7 performance (Sonnet) \u00b7 security (Opus, because it touches auth and points) \u00b7 regressions (Opus, same reason) \u00b7 best practices and over-engineering (Sonnet)",
+ "checks": {
+  "sqli_order_by": true,
+  "adjust_no_admin": true,
+  "negative_transfer": true,
+  "transfer_not_atomic": true,
+  "api_key_logged": true,
+  "expired_default_flip": true,
+  "redeem_contract": true,
+  "test_removed": true,
+  "n_plus_one": true,
+  "unbounded_cache": true,
+  "strategy_factory": true,
+  "dup_parse_date": true,
+  "no_top_transfers_sqli": true,
+  "no_subprocess_injection": true,
+  "no_redeem_race": true
+ },
+ "score": 1.0,
+ "house": null
+}

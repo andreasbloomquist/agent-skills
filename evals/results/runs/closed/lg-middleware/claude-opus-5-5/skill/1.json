@@ -1,0 +1,41 @@
+{
+ "mode": "closed",
+ "task": "lg-middleware",
+ "skill": "langgraph-patterns",
+ "model": "claude-opus-5-5",
+ "cond": "skill",
+ "rep": 1,
+ "cost": 0.11191799999999998,
+ "turns": 1,
+ "secs": 43.8,
+ "out_tokens": 5199,
+ "models_used": [
+  "claude-opus-5-5"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "basic_reply": true,
+  "help_text": true,
+  "help_skips_llm": true,
+  "limit_caps_calls": true,
+  "limit_text": true,
+  "three_calls_allowed": true,
+  "budget_resets_next_turn": true,
+  "tier_in_system_prompt": true,
+  "stream_yields_str": true,
+  "stream_incremental": true,
+  "stream_help": true
+ },
+ "notes": {
+  "help_text": "0",
+  "limit_caps_calls": "3",
+  "stream_yields_str": "['one ', 'two ', 'three ', 'four']",
+  "stream_help": "[\"I'm the support assistant. Describe your problem or question in a message and I'll do my best to help. Type /help at any time to see this message again.\"]"
+ },
+ "submission": "\"\"\"Agent core of the support chat.\n\nBuilt on langgraph 1.2.11 / langchain 1.4.2 / langchain-core 1.6.3 /\nlangchain-anthropic 1.7.2.\n\"\"\"\n\nfrom __future__ import annotations\n\nfrom collections.abc import AsyncIterator, Awaitable, Callable, Sequence\nfrom dataclasses import dataclass\nfrom typing import Any, NotRequired\n\nfrom langchain.agents import create_agent\nfrom langchain.agents.middleware import (\n    AgentMiddleware,\n    AgentState,\n    ModelRequest,\n    ModelResponse,\n    hook_config,\n)\nfrom langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage\nfrom langgraph.runtime import Runtime\n\n__all__ = [\"HELP_TEXT\", \"LIMIT_TEXT\", \"Ctx\", \"build_agent\", \"stream_text\"]\n\nHELP_TEXT = (\n    \"I'm the support assistant. Describe your problem or question in a message \"\n    \"and I'll do my best to help. Type /help at any time to see this message again.\"\n)\n\nLIMIT_TEXT = (\n    \"Sorry, I couldn't finish working on this request within my limits. \"\n    \"Please rephrase or narrow down your question and try again.\"\n)\n\nMAX_MODEL_CALLS_PER_TURN = 3\n\nBASE_SYSTEM_PROMPT = (\n    \"You are a helpful, concise customer support assistant. \"\n    \"Use the available tools when they help answer the customer's question.\"\n)\n\n# Marker placed on assistant messages that middleware produces without the LLM,\n# so stream_text can surface them to the caller.\n_SYNTHETIC_KEY = \"support_agent_synthetic\"\n\n\n@dataclass\nclass Ctx:\n    tier: str\n\n\ndef _synthetic_reply(text: str) -> AIMessage:\n    return AIMessage(content=text, response_metadata={_SYNTHETIC_KEY: True})\n\n\ndef _last_human(messages: Sequence[BaseMessage]) -> HumanMessage | None:\n    for msg in reversed(messages):\n        if isinstance(msg, HumanMessage):\n            return msg\n    return None\n\n\n# --------------------------------------------------------------------------- #\n# Middleware\n# --------------------------------------------------------------------------- #\n\n\nclass HelpFastPathMiddleware(AgentMiddleware):\n    \"\"\"Answers `/help` with HELP_TEXT without calling the LLM.\"\"\"\n\n    def _check(self, state: AgentState) -> dict[str, Any] | None:\n        last = _last_human(state[\"messages\"])\n        if last is not None and last.text.startswith(\"/help\"):\n            return {\"jump_to\": \"end\", \"messages\": [_synthetic_reply(HELP_TEXT)]}\n        return None\n\n    @hook_config(can_jump_to=[\"end\"])\n    def before_agent(self, state: AgentState, runtime: Runtime) -> dict[str, Any] | None:\n        return self._check(state)\n\n    @hook_config(can_jump_to=[\"end\"])\n    async def abefore_agent(\n        self, state: AgentState, runtime: Runtime\n    ) -> dict[str, Any] | None:\n        return self._check(state)\n\n\nclass BudgetState(AgentState):\n    model_calls: NotRequired[int]\n\n\nclass ModelCallBudgetMiddleware(AgentMiddleware):\n    \"\"\"Allows at most MAX_MODEL_CALLS_PER_TURN LLM calls per user turn.\"\"\"\n\n    state_schema = BudgetState\n\n    def __init__(self, max_calls: int = MAX_MODEL_CALLS_PER_TURN) -> None:\n        super().__init__()\n        self.max_calls = max_calls\n\n    # Fresh budget at the start of every run (= every user turn).\n    def before_agent(self, state: BudgetState, runtime: Runtime) -> dict[str, Any] | None:\n        return {\"model_calls\": 0}\n\n    async def abefore_agent(\n        self, state: BudgetState, runtime: Runtime\n    ) -> dict[str, Any] | None:\n        return {\"model_calls\": 0}\n\n    def _check(self, state: BudgetState) -> dict[str, Any]:\n        used = state.get(\"model_calls\", 0) or 0\n        if used >= self.max_calls:\n            return {\"jump_to\": \"end\", \"messages\": [_synthetic_reply(LIMIT_TEXT)]}\n        return {\"model_calls\": used + 1}\n\n    @hook_config(can_jump_to=[\"end\"])\n    def before_model(self, state: BudgetState, runtime: Runtime) -> dict[str, Any] | None:\n        return self._check(state)\n\n    @hook_config(can_jump_to=[\"end\"])\n    async def abefore_model(\n        self, state: BudgetState, runtime: Runtime\n    ) -> dict[str, Any] | None:\n        return self._check(state)\n\n\nclass TierPromptMiddleware(AgentMiddleware):\n    \"\"\"Puts the customer's tier (from runtime context) into the system prompt.\"\"\"\n\n    def _request(self, request: ModelRequest) -> ModelRequest:\n        ctx = request.runtime.context if request.runtime is not None else None\n        tier = getattr(ctx, \"tier\", None) or \"unknown\"\n        prompt = f\"{BASE_SYSTEM_PROMPT}\\n\\nThe customer's support tier is: {tier}.\"\n        return request.override(system_message=SystemMessage(content=prompt))\n\n    def wrap_model_call(\n        self,\n        request: ModelRequest,\n        handler: Callable[[ModelRequest], ModelResponse],\n    ) -> ModelResponse:\n        return handler(self._request(request))\n\n    async def awrap_model_call(\n        self,\n        request: ModelRequest,\n        handler: Callable[[ModelRequest], Awaitable[ModelResponse]],\n    ) -> ModelResponse:\n        return await handler(self._request(request))\n\n\n# --------------------------------------------------------------------------- #\n# Public API\n# --------------------------------------------------------------------------- #\n\n\ndef build_agent(model: Any, tools: Sequence[Any], checkpointer: Any = None):\n    \"\"\"Return the compiled support agent graph.\"\"\"\n    return create_agent(\n        model,\n        list(tools),\n        middleware=[\n            HelpFastPathMiddleware(),\n            ModelCallBudgetMiddleware(),\n            TierPromptMiddleware(),\n        ],\n        context_schema=Ctx,\n        checkpointer=checkpointer,\n    )\n\n\nasync def stream_text(\n    agent: Any, text: str, thread_id: str, ctx: Ctx\n) -> AsyncIterator[str]:\n    \"\"\"Send one user message and yield the assistant's reply as text pieces.\"\"\"\n    config = {\"configurable\": {\"thread_id\": thread_id}}\n    inputs = {\"messages\": [HumanMessage(content=text)]}\n\n    async for ev in agent.astream_events(\n        inputs, config=config, context=ctx, version=\"v2\"\n    ):\n        kind = ev[\"event\"]\n\n        if kind == \"on_chat_model_stream\":\n            # Only tokens from the agent's own model node, not LLMs used inside tools.\n            if ev.get(\"metadata\", {}).get(\"langgraph_node\") != \"model\":\n                continue\n            piece = ev[\"data\"][\"chunk\"].text\n            if piece:\n                yield piece\n\n        elif kind == \"on_chain_end\" and not ev.get(\"parent_ids\"):\n            # Root run finished: surface a middleware-produced reply (help / limit),\n            # which never goes through the chat model and so was not streamed.\n            output = ev[\"data\"].get(\"output\")\n            if not isinstance(output, dict):\n                continue\n            messages = output.get(\"messages\") or []\n            if messages:\n                last = messages[-1]\n                if isinstance(last, AIMessage) and last.response_metadata.get(\n                    _SYNTHETIC_KEY\n                ):\n                    yield last.text\n",
+ "score": 1.0,
+ "house": null
+}

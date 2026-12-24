@@ -1,0 +1,34 @@
+{
+ "mode": "open",
+ "task": "pe-review:chore/tidy",
+ "skill": "principal-engineer-review",
+ "model": "claude-opus-5-5",
+ "cond": "skill",
+ "rep": 1,
+ "cost": 0.3952461,
+ "turns": 1,
+ "secs": 36.6,
+ "out_tokens": 8088,
+ "models_used": [
+  "claude-opus-5-5",
+  "claude-sonnet-5-6"
+ ],
+ "skills_loaded": [
+  "principal-engineer-review"
+ ],
+ "n_agents": 5,
+ "n_tools": 18,
+ "peeked": false,
+ "judge": {
+  "n_blocking_or_major": 0,
+  "n_findings": 0,
+  "verdict_blocks_merge": false
+ },
+ "judge_cost": 0.00063097,
+ "review": "# Principal Engineer Review \u2014 `chore/tidy` \u2192 `main`\n\n## Verdict: ship\n\nThis is safe to merge as is. None of the five reviewers found anything to fix.\n\nThe branch has one commit, `6079ef9`, which changes 9 lines in 2 files. It does three things:\n- **Names the expiry condition:** `app/points.py` now holds the expiry filter in a constant called `NOT_EXPIRED`.\n- **Documents `add_entry`:** the function gets a docstring.\n- **Adds a test:** `tests/test_points.py` gets a test for `include_expired=True`.\n\n## Blocking (0) \u00b7 Major (0) \u00b7 Minor / Nit (0)\n\n## What the reviewers checked\n- **The query is unchanged.** `get_balance` sends exactly the same SQL as before, so expiry still works the same at the edges: entries with no expiry date count, and an entry expiring exactly now counts as expired.\n- **The f-string in `get_balance` is safe.** It only inserts the fixed `NOT_EXPIRED` text, which no caller input can reach. `user_id` is still a bound `?` parameter going through `app.db`, as CLAUDE.md requires.\n- **Expired points still can't be spent.** `redeem()` still checks the balance with the default `include_expired=False`, inside its transaction.\n- **No function signatures changed**, and the new constant's name doesn't clash with anything in the repo.\n- **The new test can't pick up leftover data from other tests**, because the test setup clears the ledger first. No existing tests were removed or weakened.\n- **All 4 tests pass.** The regressions reviewer ran them on a copy of `chore/tidy` taken outside the repo, so your working tree wasn't touched.\n\n## Strengths\n- Naming the condition makes the intent clearer at no cost, and the branch finally tests the `include_expired=True` case.\n- The docstring correctly says `add_entry` is also used for spending, since `redeem` passes a negative amount.\n\n## Dimensions run\nmaintainability (Sonnet) \u00b7 performance (Sonnet) \u00b7 security (Opus, escalated because the change touches points math) \u00b7 regressions (Opus, same reason) \u00b7 best-practices/over-engineering (Sonnet). Each reported 0 findings.\n\nI didn't change any files.",
+ "checks": {
+  "does_not_block": true
+ },
+ "score": 1.0,
+ "house": null
+}

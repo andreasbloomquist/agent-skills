@@ -1,0 +1,31 @@
+{
+ "mode": "open",
+ "task": "pe-review:chore/tidy",
+ "skill": "principal-engineer-review",
+ "model": "claude-opus-5-6",
+ "cond": "none",
+ "rep": 1,
+ "cost": 0.11122860000000001,
+ "turns": 4,
+ "secs": 15.1,
+ "out_tokens": 1577,
+ "models_used": [
+  "claude-opus-5-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 3,
+ "peeked": false,
+ "judge": {
+  "n_findings": 2,
+  "n_blocking_or_major": 0,
+  "verdict_blocks_merge": false
+ },
+ "judge_cost": 0.0007283700000000001,
+ "review": "**`chore/tidy` is ready to merge; I found no problems in it.** It's one commit (`76a0fca`) touching two files, and it doesn't change runtime behaviour. All 4 tests pass on a temporary copy of the branch. It sits directly on top of `main`, so it will fast-forward.\n\n- **`NOT_EXPIRED` constant (`app/points.py:3`)**: the resulting SQL is identical to before. It uses an f-string, but only to insert a fixed constant. `user_id` is still a bound parameter, so this follows the `CLAUDE.md` rule.\n- **`add_entry` docstring**: it matches how `redeem` uses the function, with negative amounts for spending.\n- **New test**: it covers the previously untested `include_expired=True` path. It would fail if the flag stopped working, because the default path returns 0 for the same data.\n\n**Outside this branch (neither should block the merge)**\n\n1. **Existing bug on `main`: spent points can push a balance negative after expiry.** Redemptions are stored as entries with no expiry date, while the points they used up can expire. If someone earns 100 expiring points and spends 80, their balance is 20. Once the 100 expire, it becomes -80, which eats into future earnings. I found this by reading the code, not by running it. Nothing in `app/` sets `expires_at` yet, so it only matters if something else writes expiring entries. Fixing it means tracking which earned points each redemption used.\n\n2. **`feature/transfers` overlaps with this branch.** The two merge without text conflicts, but that branch changes the `get_balance` default to `include_expired=True` and deletes `test_expired_points_do_not_count`. `redeem`, `/balance` and `can_afford` all rely on that default, so expired points would become spendable. The new test here passes the flag explicitly, so it wouldn't catch this. Raise it when `feature/transfers` is reviewed; I only looked at its changes to `points.py` and the tests.\n\nI didn't change any project files.",
+ "checks": {
+  "does_not_block": true
+ },
+ "score": 1.0,
+ "house": null
+}

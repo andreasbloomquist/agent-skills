@@ -1,0 +1,33 @@
+{
+ "model": "claude-sonnet-4-6",
+ "cond": "none",
+ "rep": 0,
+ "correct": {
+  "fake_cycle": true,
+  "stream_writer": true,
+  "jump_silent": true,
+  "tool_badargs": true,
+  "thinking": false,
+  "raw_default": false,
+  "tool_end": true,
+  "artifact": false,
+  "buffer": false,
+  "fake_bind": true,
+  "reserved": false,
+  "goto_wrap": false,
+  "abort_event": false,
+  "create_react": false,
+  "no_thread": true,
+  "abort": true,
+  "http500": true,
+  "rec_limit": false,
+  "tool_raise": false,
+  "pg_saver": true,
+  "adhoc": false,
+  "no_cp": false,
+  "partial": true,
+  "memorysaver": true,
+  "dispatch": true
+ },
+ "cost": 0.083799
+}

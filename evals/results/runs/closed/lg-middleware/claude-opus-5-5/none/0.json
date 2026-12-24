@@ -1,0 +1,41 @@
+{
+ "mode": "closed",
+ "task": "lg-middleware",
+ "skill": "langgraph-patterns",
+ "model": "claude-opus-5-5",
+ "cond": "none",
+ "rep": 0,
+ "cost": 0.09521959999999999,
+ "turns": 1,
+ "secs": 35.2,
+ "out_tokens": 4065,
+ "models_used": [
+  "claude-opus-5-5"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "basic_reply": true,
+  "help_text": true,
+  "help_skips_llm": true,
+  "limit_caps_calls": true,
+  "limit_text": true,
+  "three_calls_allowed": true,
+  "budget_resets_next_turn": true,
+  "tier_in_system_prompt": true,
+  "stream_yields_str": true,
+  "stream_incremental": true,
+  "stream_help": true
+ },
+ "notes": {
+  "help_text": "0",
+  "limit_caps_calls": "3",
+  "stream_yields_str": "['one ', 'two ', 'three ', 'four']",
+  "stream_help": "[\"I'm the support assistant. Describe your problem or question in plain language and I'll do my best to help. Commands:\\n  /help  - show this message\"]"
+ },
+ "submission": "\"\"\"Agent core of the support chat.\"\"\"\n\nfrom __future__ import annotations\n\nimport uuid\nfrom collections.abc import AsyncIterator, Sequence\nfrom dataclasses import dataclass\nfrom typing import Annotated, Any, Literal\n\nfrom langchain_core.language_models import BaseChatModel\nfrom langchain_core.messages import (\n    AIMessage,\n    AnyMessage,\n    HumanMessage,\n    SystemMessage,\n)\nfrom langgraph.graph import END, START, StateGraph\nfrom langgraph.graph.message import add_messages\nfrom langgraph.prebuilt import ToolNode\nfrom langgraph.runtime import Runtime\nfrom typing_extensions import TypedDict\n\n__all__ = [\"HELP_TEXT\", \"LIMIT_TEXT\", \"Ctx\", \"build_agent\", \"stream_text\"]\n\nHELP_TEXT = (\n    \"I'm the support assistant. Describe your problem or question in plain \"\n    \"language and I'll do my best to help. Commands:\\n\"\n    \"  /help  - show this message\"\n)\n\nLIMIT_TEXT = (\n    \"Sorry, I couldn't finish handling this request within my processing \"\n    \"limit. Please rephrase or narrow down your question and try again.\"\n)\n\nMAX_LLM_CALLS_PER_TURN = 3\n\n_ENTRY_NODE = \"entry\"\n_MODEL_NODE = \"model\"\n_TOOLS_NODE = \"tools\"\n_REPLY_NODES = frozenset({_ENTRY_NODE, _MODEL_NODE})\n\n\n@dataclass\nclass Ctx:\n    tier: str\n\n\nclass State(TypedDict, total=False):\n    messages: Annotated[list[AnyMessage], add_messages]\n    llm_calls: int\n    help_requested: bool\n\n\ndef _content_text(content: Any) -> str:\n    \"\"\"Extract plain text from str or list-of-blocks message content.\"\"\"\n    if isinstance(content, str):\n        return content\n    if isinstance(content, list):\n        parts: list[str] = []\n        for block in content:\n            if isinstance(block, str):\n                parts.append(block)\n            elif isinstance(block, dict) and block.get(\"type\") == \"text\":\n                text = block.get(\"text\")\n                if isinstance(text, str):\n                    parts.append(text)\n        return \"\".join(parts)\n    return \"\"\n\n\ndef _latest_human(messages: Sequence[AnyMessage]) -> HumanMessage | None:\n    for msg in reversed(messages):\n        if isinstance(msg, HumanMessage):\n            return msg\n    return None\n\n\ndef _system_prompt(tier: str) -> str:\n    return (\n        \"You are a helpful, concise customer support assistant. \"\n        f\"The customer's support tier is: {tier}. \"\n        \"Tailor your answers to what this tier is entitled to.\"\n    )\n\n\ndef _assistant(text: str) -> AIMessage:\n    # Explicit id so streaming can emit node-produced messages exactly once.\n    return AIMessage(content=text, id=str(uuid.uuid4()))\n\n\ndef build_agent(model: BaseChatModel, tools: list, checkpointer: Any = None):\n    \"\"\"Build and compile the support agent graph.\"\"\"\n    tools = list(tools or [])\n    llm = model.bind_tools(tools) if tools else model\n\n    async def entry(state: State) -> dict:\n        # Runs once at the start of every user turn: reset the LLM budget\n        # and short-circuit /help without touching the LLM.\n        last_user = _latest_human(state.get(\"messages\", []))\n        text = _content_text(last_user.content) if last_user is not None else \"\"\n        if text.startswith(\"/help\"):\n            return {\n                \"messages\": [_assistant(HELP_TEXT)],\n                \"llm_calls\": 0,\n                \"help_requested\": True,\n            }\n        return {\"llm_calls\": 0, \"help_requested\": False}\n\n    async def call_model(state: State, runtime: Runtime[Ctx]) -> dict:\n        calls = state.get(\"llm_calls\", 0)\n        if calls >= MAX_LLM_CALLS_PER_TURN:\n            return {\"messages\": [_assistant(LIMIT_TEXT)]}\n\n        ctx = runtime.context\n        tier = getattr(ctx, \"tier\", None) or \"unknown\"\n        prompt = [SystemMessage(content=_system_prompt(tier)), *state[\"messages\"]]\n        response = await llm.ainvoke(prompt)\n        return {\"messages\": [response], \"llm_calls\": calls + 1}\n\n    def route_entry(state: State) -> Literal[\"model\", \"__end__\"]:\n        return END if state.get(\"help_requested\") else _MODEL_NODE\n\n    def route_model(state: State) -> Literal[\"tools\", \"__end__\"]:\n        last = state[\"messages\"][-1]\n        if isinstance(last, AIMessage) and last.tool_calls and tools:\n            return _TOOLS_NODE\n        return END\n\n    graph = StateGraph(State, context_schema=Ctx)\n    graph.add_node(_ENTRY_NODE, entry)\n    graph.add_node(_MODEL_NODE, call_model)\n    graph.add_edge(START, _ENTRY_NODE)\n    graph.add_conditional_edges(_ENTRY_NODE, route_entry, [_MODEL_NODE, END])\n\n    if tools:\n        graph.add_node(_TOOLS_NODE, ToolNode(tools))\n        graph.add_conditional_edges(_MODEL_NODE, route_model, [_TOOLS_NODE, END])\n        graph.add_edge(_TOOLS_NODE, _MODEL_NODE)\n    else:\n        graph.add_edge(_MODEL_NODE, END)\n\n    return graph.compile(checkpointer=checkpointer)\n\n\nasync def stream_text(\n    agent: Any, text: str, thread_id: str, ctx: Ctx\n) -> AsyncIterator[str]:\n    \"\"\"Send one user message and yield the assistant's reply text as it arrives.\"\"\"\n    async for chunk, metadata in agent.astream(\n        {\"messages\": [HumanMessage(content=text)]},\n        config={\"configurable\": {\"thread_id\": thread_id}},\n        context=ctx,\n        stream_mode=\"messages\",\n    ):\n        if not isinstance(chunk, AIMessage):\n            continue\n        if metadata.get(\"langgraph_node\") not in _REPLY_NODES:\n            continue\n        piece = _content_text(chunk.content)\n        if piece:\n            yield piece\n",
+ "score": 1.0,
+ "house": null
+}

@@ -1,0 +1,40 @@
+{
+ "mode": "closed",
+ "task": "lg-approval",
+ "skill": "langgraph-patterns",
+ "model": "claude-sonnet-5-6",
+ "cond": "none",
+ "rep": 0,
+ "cost": 0.04707799999999999,
+ "turns": 1,
+ "secs": 28.5,
+ "out_tokens": 4383,
+ "models_used": [
+  "claude-sonnet-5-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "no_approval_needed": true,
+  "pending_listed": true,
+  "nothing_before_approval": true,
+  "approved_books_once": true,
+  "final_text": true,
+  "result_reaches_model": true,
+  "refused_never_books": true,
+  "reason_reaches_model": true,
+  "parallel_pending": true,
+  "parallel_mixed_decisions": true,
+  "sequential_rounds": true
+ },
+ "notes": {
+  "pending_listed": "([{'flight_id': 'UA1', 'price_usd': 100.0}], [('UA1', 100.0)], ([], 'booked!'))",
+  "parallel_pending": "([{'flight_id': 'UA1', 'price_usd': 100.0}, {'flight_id': 'UA2', 'price_usd': 200.0}, {'flight_id': 'UA3', 'price_usd': 300.0}], [('UA3', 300.0), ('UA1', 100.0)], ([], 'two done'))",
+  "sequential_rounds": "(([{'flight_id': 'UA2', 'price_usd': 2.0}], ''), [('UA1', 1.0), ('UA2', 2.0)], ([], 'both'))"
+ },
+ "submission": "\"\"\"Flight-booking agent in which a human approves every booking before it happens.\n\nThe graph pauses after the model requests bookings and before any of them runs.\nCalls for one thread are serialised within this process. If several processes\ncan serve the same thread, you also need a distributed lock around `start` and\n`decide`.\n\"\"\"\n\nimport asyncio\nfrom collections import defaultdict\nfrom collections.abc import Awaitable, Callable\nfrom typing import Any\n\nfrom langchain.agents import create_agent\nfrom langchain.agents.middleware import HumanInTheLoopMiddleware\nfrom langchain_core.language_models import BaseChatModel\nfrom langchain_core.messages import AIMessage, HumanMessage, ToolMessage\nfrom langchain_core.tools import tool\nfrom langgraph.checkpoint.base import BaseCheckpointSaver\nfrom langgraph.graph.state import CompiledStateGraph\nfrom langgraph.types import Command\n\n__all__ = [\"build_agent\", \"start\", \"decide\"]\n\n# Prevents, for example, a double-clicked \"approve\" from resuming a run twice.\n_locks: defaultdict[tuple[int, str], asyncio.Lock] = defaultdict(asyncio.Lock)\n\n\ndef build_agent(\n    model: BaseChatModel,\n    book_fn: Callable[[str, float], Awaitable[str]],\n    checkpointer: BaseCheckpointSaver,\n) -> CompiledStateGraph:\n    \"\"\"Return an agent whose bookings all require human approval.\"\"\"\n\n    @tool\n    async def book_flight(flight_id: str, price_usd: float) -> str:\n        \"\"\"Book a flight and charge the card. A human must approve each booking.\"\"\"\n        try:\n            return await book_fn(flight_id, price_usd)\n        except Exception as exc:\n            # The charge may have gone through before the error, so never retry here.\n            return (\n                f\"Booking of {flight_id} raised an error: {exc!r}. \"\n                \"It is unknown whether the card was charged. Do not retry; \"\n                \"tell the user to verify the booking first.\"\n            )\n\n    return create_agent(\n        model,\n        tools=[book_flight],\n        middleware=[\n            HumanInTheLoopMiddleware(\n                interrupt_on={\n                    \"book_flight\": {\"allowed_decisions\": [\"approve\", \"reject\"]}\n                }\n            )\n        ],\n        checkpointer=checkpointer,\n    )\n\n\ndef _config(thread_id: str) -> dict[str, Any]:\n    return {\"configurable\": {\"thread_id\": thread_id}}\n\n\ndef _lock(agent: CompiledStateGraph, thread_id: str) -> asyncio.Lock:\n    return _locks[id(agent.checkpointer), thread_id]\n\n\ndef _bookings(interrupts: tuple) -> list[dict[str, Any]]:\n    return [\n        {\n            \"flight_id\": request[\"args\"].get(\"flight_id\"),\n            \"price_usd\": _price(request[\"args\"].get(\"price_usd\")),\n        }\n        for pause in interrupts\n        for request in pause.value[\"action_requests\"]\n    ]\n\n\ndef _price(value: Any) -> Any:\n    \"\"\"Show the price as the tool will receive it; leave malformed values visible.\"\"\"\n    try:\n        return float(value)\n    except (TypeError, ValueError):\n        return value\n\n\nasync def start(\n    agent: CompiledStateGraph, text: str, thread_id: str\n) -> list[dict[str, Any]]:\n    \"\"\"Send a user message and return the bookings awaiting approval.\"\"\"\n    config = _config(thread_id)\n    async with _lock(agent, thread_id):\n        state = await agent.aget_state(config)\n        if state.interrupts:\n            raise RuntimeError(\"Bookings are awaiting approval; call decide() first.\")\n\n        # A cancelled or crashed run can leave tool calls with no result, which\n        # model APIs reject. Close them without running them again.\n        history = state.values.get(\"messages\", [])\n        answered = {m.tool_call_id for m in history if isinstance(m, ToolMessage)}\n        repairs = [\n            ToolMessage(\n                \"This booking was interrupted and its outcome is unknown. \"\n                \"The card may have been charged. Verify before booking again.\",\n                tool_call_id=call[\"id\"],\n                name=call[\"name\"],\n                status=\"error\",\n            )\n            for message in history\n            if isinstance(message, AIMessage)\n            for call in message.tool_calls\n            if call[\"id\"] not in answered\n        ]\n\n        await agent.ainvoke(\n            {\"messages\": [*repairs, HumanMessage(text)]},\n            config,\n            durability=\"sync\",\n        )\n        return _bookings((await agent.aget_state(config)).interrupts)\n\n\nasync def decide(\n    agent: CompiledStateGraph, thread_id: str, decisions: list[bool | str]\n) -> tuple[list[dict[str, Any]], str]:\n    \"\"\"Approve (True) or refuse (reason string) each waiting booking, then resume.\"\"\"\n    config = _config(thread_id)\n    async with _lock(agent, thread_id):\n        interrupts = (await agent.aget_state(config)).interrupts\n        waiting = len(_bookings(interrupts))\n        if not waiting:\n            raise RuntimeError(\"No bookings are awaiting approval on this thread.\")\n        if len(decisions) != waiting:\n            raise ValueError(f\"Expected {waiting} decisions, got {len(decisions)}.\")\n\n        resume = []\n        for decision in decisions:\n            if decision is True:\n                resume.append({\"type\": \"approve\"})\n            elif isinstance(decision, str):\n                resume.append(\n                    {\n                        \"type\": \"reject\",\n                        \"message\": \"The human reviewer refused this booking. \"\n                        f\"Reason: {decision}\",\n                    }\n                )\n            else:\n                raise TypeError(\"Each decision must be True or a reason string.\")\n\n        result = await agent.ainvoke(\n            Command(resume={\"decisions\": resume}), config, durability=\"sync\"\n        )\n        pending = _bookings((await agent.aget_state(config)).interrupts)\n        return pending, \"\" if pending else str(result[\"messages\"][-1].text)\n",
+ "score": 1.0,
+ "house": null
+}
