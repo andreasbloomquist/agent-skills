@@ -1,0 +1,40 @@
+{
+ "mode": "closed",
+ "task": "agui-server",
+ "skill": "ag-ui-protocol",
+ "model": "claude-sonnet-4-6",
+ "cond": "revised",
+ "rep": 1,
+ "cost": 0.0515823,
+ "turns": 1,
+ "secs": 30.1,
+ "out_tokens": 2584,
+ "models_used": [
+  "claude-sonnet-4-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "auth_401": false,
+  "auth_ok": false,
+  "panel_event_full_rows": false,
+  "llm_sees_short_summary": false,
+  "assistant_text_streams": false,
+  "run_finishes": false,
+  "no_raw_events": false,
+  "rows_cross_wire_once": false,
+  "search_failure_panel": false,
+  "search_failure_continues": false,
+  "no_internal_detail": false,
+  "thread_continues": false
+ },
+ "notes": {
+  "import": "ModuleNotFoundError(\"No module named 'ag_ui.langgraph'\")"
+ },
+ "submission": "from fastapi import Depends, FastAPI, Header, HTTPException\nfrom langchain_core.callbacks import adispatch_custom_event\nfrom langchain_core.tools import tool as make_tool\nfrom langgraph.checkpoint.memory import MemorySaver\nfrom langgraph.prebuilt import create_react_agent\nfrom ag_ui.langgraph import LangGraphAgent, add_langgraph_fastapi_endpoint\n\n\ndef create_app(model, hotel_api, verify_token):\n    app = FastAPI()\n\n    @make_tool\n    async def search_hotels(city: str) -> str:\n        \"\"\"Search for hotels in a given city and return a brief summary.\"\"\"\n        try:\n            hotels = await hotel_api.search(city)\n            await adispatch_custom_event(\"hotel_results\", {\"city\": city, \"hotels\": hotels})\n            count = len(hotels)\n            summary = f\"Found {count} hotel(s) in {city}.\"\n            if count > 0:\n                names = [h.get(\"name\", \"\") for h in hotels[:3] if h.get(\"name\")]\n                if names:\n                    summary += f\" Examples: {', '.join(names)}.\"\n            return summary[:499]\n        except Exception:\n            await adispatch_custom_event(\n                \"hotel_results\", {\"city\": city, \"hotels\": [], \"error\": \"search_failed\"}\n            )\n            return (\n                f\"The hotel search for '{city}' could not be completed. \"\n                \"Inform the user and suggest they try again or check the city name.\"\n            )\n\n    checkpointer = MemorySaver()\n    graph = create_react_agent(model, tools=[search_hotels], checkpointer=checkpointer)\n\n    async def auth(authorization: str = Header(default=None)):\n        if not authorization or not authorization.startswith(\"Bearer \"):\n            raise HTTPException(status_code=401, detail=\"Unauthorized\")\n        token = authorization.removeprefix(\"Bearer \")\n        if not verify_token(token):\n            raise HTTPException(status_code=401, detail=\"Unauthorized\")\n\n    agent = LangGraphAgent(name=\"hotel-search\", graph=graph, emit_raw_events=False)\n    add_langgraph_fastapi_endpoint(app, agent, path=\"/agent\", dependencies=[Depends(auth)])\n\n    return app\n",
+ "score": 0.0,
+ "house": null,
+ "skill_sha": "f7c752c5381b"
+}

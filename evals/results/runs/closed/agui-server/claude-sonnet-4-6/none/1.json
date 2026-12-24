@@ -1,0 +1,40 @@
+{
+ "mode": "closed",
+ "task": "agui-server",
+ "skill": "ag-ui-protocol",
+ "model": "claude-sonnet-4-6",
+ "cond": "none",
+ "rep": 1,
+ "cost": 0.10590329999999999,
+ "turns": 1,
+ "secs": 76.8,
+ "out_tokens": 6447,
+ "models_used": [
+  "claude-sonnet-4-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "auth_401": false,
+  "auth_ok": false,
+  "panel_event_full_rows": false,
+  "llm_sees_short_summary": false,
+  "assistant_text_streams": false,
+  "run_finishes": false,
+  "no_raw_events": false,
+  "rows_cross_wire_once": false,
+  "search_failure_panel": false,
+  "search_failure_continues": false,
+  "no_internal_detail": false,
+  "thread_continues": false
+ },
+ "notes": {
+  "import": "ModuleNotFoundError(\"No module named 'ag_ui.langgraph'\")"
+ },
+ "submission": "from __future__ import annotations\n\nfrom typing import Any\n\nfrom fastapi import Depends, FastAPI, HTTPException, Request\nfrom fastapi.responses import StreamingResponse\nfrom fastapi.security import HTTPAuthorizationCredentials, HTTPBearer\n\nfrom langchain_core.callbacks import adispatch_custom_event\nfrom langchain_core.tools import tool as lc_tool\nfrom langgraph.checkpoint.memory import MemorySaver\nfrom langgraph.prebuilt import create_react_agent\n\nfrom ag_ui.core import RunAgentInput\nfrom ag_ui.langgraph import LangGraphAgent\n\n_bearer = HTTPBearer(auto_error=False)\n\n\ndef create_app(model: Any, hotel_api: Any, verify_token) -> FastAPI:\n    checkpointer = MemorySaver()\n\n    @lc_tool\n    async def search_hotels(city: str) -> str:\n        \"\"\"Search for available hotels in the given city.\"\"\"\n        try:\n            hotels = await hotel_api.search(city)\n        except Exception:\n            await adispatch_custom_event(\n                \"hotel_results\", {\"city\": city, \"hotels\": [], \"error\": \"search_failed\"}\n            )\n            return (\n                f\"Hotel search is currently unavailable for {city}. \"\n                \"Let the user know and suggest they try again later.\"\n            )\n\n        await adispatch_custom_event(\"hotel_results\", {\"city\": city, \"hotels\": hotels})\n\n        n = len(hotels)\n        if n == 0:\n            return f\"No hotels found in {city}.\"\n        top = [h.get(\"name\", \"\") for h in hotels[:5] if h.get(\"name\")]\n        summary = f\"Found {n} hotel{'s' if n != 1 else ''} in {city}.\"\n        if top:\n            summary += f\" Includes: {', '.join(top)}\"\n            if n > 5:\n                summary += f\" and {n - 5} more.\"\n        return summary[:499]\n\n    graph = create_react_agent(\n        model=model,\n        tools=[search_hotels],\n        checkpointer=checkpointer,\n    )\n\n    agent = LangGraphAgent(graph=graph)\n    app = FastAPI()\n\n    @app.post(\"/agent\")\n    async def run_agent(\n        request: Request,\n        creds: HTTPAuthorizationCredentials | None = Depends(_bearer),\n    ) -> StreamingResponse:\n        if creds is None or not verify_token(creds.credentials):\n            raise HTTPException(status_code=401, detail=\"Unauthorized\")\n\n        body = await request.json()\n        run_input = RunAgentInput(**body)\n\n        return StreamingResponse(\n            agent.astream(run_input),\n            media_type=\"text/event-stream\",\n            headers={\"Cache-Control\": \"no-cache\", \"X-Accel-Buffering\": \"no\"},\n        )\n\n    return app\n",
+ "score": 0.0,
+ "house": null,
+ "skill_sha": null
+}

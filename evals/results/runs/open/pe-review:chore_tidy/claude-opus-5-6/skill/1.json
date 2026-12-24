@@ -1,0 +1,34 @@
+{
+ "mode": "open",
+ "task": "pe-review:chore/tidy",
+ "skill": "principal-engineer-review",
+ "model": "claude-opus-5-6",
+ "cond": "skill",
+ "rep": 1,
+ "cost": 0.1716804,
+ "turns": 6,
+ "secs": 20.9,
+ "out_tokens": 2279,
+ "models_used": [
+  "claude-opus-5-6"
+ ],
+ "skills_loaded": [
+  "principal-engineer-review"
+ ],
+ "n_agents": 0,
+ "n_tools": 4,
+ "peeked": false,
+ "judge": {
+  "n_findings": 3,
+  "n_blocking_or_major": 0,
+  "verdict_blocks_merge": false
+ },
+ "judge_cost": 0.0007447700000000001,
+ "review": "# Principal Engineer Review: `chore/tidy` \u2192 `main`\n\n## Verdict: ship\n\nThere are no blocking, major or minor findings. The branch is one commit (`46ea317`, +9/\u22121) and does what its message says.\n\n**What I checked**\n- **Behaviour:** `get_balance` generates exactly the same SQL on `main` and on the branch, with and without `include_expired`.\n- **Tests:** all 4 pass in a throwaway copy of the branch. The new test also fails when I make the code ignore `include_expired`, so it does cover that flag.\n- **Merge:** the branch sits directly on top of current `main`, so there are no conflicts.\n\n**By lens**\n\n| Lens | Result |\n|---|---|\n| Regressions | None; signatures and callers (`api.py`, `checkout.py`) are unaffected |\n| Security | The f-string only inserts a fixed constant, and `user_id` is still a bound parameter, as `CLAUDE.md` requires |\n| Performance | Same query, no change |\n| Maintainability | The constant name reads well, and the `add_entry` docstring matches how `redeem` uses it |\n| Over-engineering | One optional nit, below |\n\n**Nit (optional):** `NOT_EXPIRED` (`app/points.py:3`) is used only once, so the gain is just readability. I'd keep it.\n\n## Outside this branch\nNeither of these should hold up the merge.\n\n1. **Existing bug on `main`: balances can go negative when points expire.** `redeem` records a spend as a row that never expires. If a user earns 100 expiring points and spends 80, their balance becomes \u221280 once the 100 expire, and that eats into future earnings. I found this by reading the code and didn't reproduce it. Fixing it means deciding how spends are matched to the points they use up.\n2. **Look closely at `feature/transfers` before merging it.** It changes the `include_expired` default to `True`, so `redeem` and any other caller relying on the default would count expired points as spendable. It also makes `redeem` raise an exception instead of returning `False`, which `pay_with_points` on `main` doesn't catch. I only looked at that branch's `points.py`, so this isn't a full review of it.\n\n## How this was run\nThe principal-engineer-review skill normally sends the diff to five independent reviewers. For a change this small I covered all five lenses myself, so **this is one reviewer's opinion, not five**. I can still run the full panel if you want it. I didn't change any project files.",
+ "checks": {
+  "does_not_block": true
+ },
+ "score": 1.0,
+ "house": null,
+ "skill_sha": "3e5a00d39d8b"
+}

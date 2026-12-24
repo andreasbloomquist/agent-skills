@@ -1,0 +1,1 @@
+{"model": "claude-sonnet-5-6", "id": "ev2", "rep": 1, "want": ["agent-evals"], "got": ["agent-evals", "langgraph-patterns", "agent-tool-design"], "ok": true, "cost": 0.07167660000000001, "skill_sha": "a96f27114716"}

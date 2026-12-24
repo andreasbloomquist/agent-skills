@@ -1,0 +1,52 @@
+{
+ "mode": "closed",
+ "task": "chat-store",
+ "skill": "chat-ui-patterns",
+ "model": "claude-opus-4-8",
+ "cond": "none",
+ "rep": 1,
+ "cost": 0.30584600000000006,
+ "turns": 1,
+ "secs": 145.5,
+ "out_tokens": 11466,
+ "models_used": [
+  "claude-opus-4-8"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "send_shows_user_message": true,
+  "status_running": true,
+  "draft_is_all_text_so_far": true,
+  "commit_on_end": true,
+  "status_idle_after": true,
+  "tool_running_until_result": true,
+  "tool_done_on_result": true,
+  "stop_status": true,
+  "stop_cancels_request": true,
+  "stop_discards_partial": true,
+  "partial_not_resent": true,
+  "http_error_status": true,
+  "send_never_rejects": true,
+  "retry_no_duplicate": true,
+  "retry_recovers": true,
+  "server_error_status": true,
+  "error_midstream_retry_clean": true,
+  "send_noop_while_running": true,
+  "stable_snapshot": true,
+  "new_snapshot_on_change": true
+ },
+ "notes": {
+  "send_shows_user_message": "{\"seen\":[\"one \",\"one two \",\"one two three\"],\"e\":{\"status\":\"idle\",\"messages\":[{\"id\":\"80d5e60f-41a7-487a-aee6-bd00f466a4a6\",\"role\":\"user\",\"text\":\"hello\"},{\"id\":\"a\",\"role\":\"assistant\",\"text\":\"one two three\"}],\"draft\":null,\"tools\":{}}}",
+  "tool_running_until_result": "{\"a\":{\"name\":\"find\",\"status\":\"running\"},\"b\":{\"name\":\"find\",\"status\":\"done\"}}",
+  "stop_status": "{\"st\":{\"status\":\"stopped\",\"messages\":[{\"id\":\"ea3589d3-0cae-436a-bd0c-0df7c2af7a7e\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"ids\":[{\"id\":\"ea3589d3-0cae-436a-bd0c-0df7c2af7a7e\",\"role\":\"user\",\"content\":\"x\"},{\"id\":\"cbda352f-83ca-43f1-ba61-c85e2a7476f5\",\"role\":\"user\",\"content\":\"next\"}]}",
+  "http_error_status": "{\"o\":\"ok\",\"st\":{\"status\":\"error\",\"messages\":[{\"id\":\"cae7f419-4546-412f-a1bc-5996d37e4b8d\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"e\":{\"status\":\"idle\",\"messages\":[{\"id\":\"cae7f419-4546-412f-a1bc-5996d37e4b8d\",\"role\":\"user\",\"text\":\"x\"},{\"id\":\"a\",\"role\":\"assistant\",\"text\":\"hi\"}],\"draft\":null,\"tools\":{}}}",
+  "server_error_status": "{\"st\":{\"status\":\"error\",\"messages\":[{\"id\":\"6b3f1da4-76c3-4dc1-b9f7-417b4ab0ebb3\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"b\":[{\"id\":\"6b3f1da4-76c3-4dc1-b9f7-417b4ab0ebb3\",\"role\":\"user\",\"content\":\"x\"}]}"
+ },
+ "submission": "import { HttpAgent } from \"@ag-ui/client\";\nimport type {\n  AgentSubscriber,\n  Message,\n  TextMessageStartEvent,\n  TextMessageContentEvent,\n  TextMessageEndEvent,\n  ToolCallStartEvent,\n  ToolCallResultEvent,\n} from \"@ag-ui/client\";\n\nexport type ChatState = {\n  status: \"idle\" | \"running\" | \"stopped\" | \"error\";\n  messages: { id: string; role: \"user\" | \"assistant\"; text: string }[]; // finished messages only\n  draft: { id: string; text: string } | null; // the reply being streamed\n  tools: Record<string, { name: string; status: \"running\" | \"done\" }>; // by tool call id\n};\n\nfunction newId(): string {\n  if (typeof crypto !== \"undefined\" && typeof crypto.randomUUID === \"function\") {\n    return crypto.randomUUID();\n  }\n  return `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;\n}\n\nexport function createChatStore(opts: {\n  url: string;\n  threadId: string;\n  fetch: typeof fetch;\n}): {\n  getState(): ChatState;\n  subscribe(listener: () => void): () => void;\n  send(text: string): Promise<void>;\n  stop(): void;\n  retry(): Promise<void>;\n} {\n  const agent = new HttpAgent({\n    url: opts.url,\n    threadId: opts.threadId,\n    fetch: opts.fetch,\n  });\n\n  let state: ChatState = {\n    status: \"idle\",\n    messages: [],\n    draft: null,\n    tools: {},\n  };\n\n  const listeners = new Set<() => void>();\n\n  function emit(): void {\n    for (const l of listeners) l();\n  }\n\n  function set(next: Partial<ChatState>): void {\n    state = { ...state, ...next };\n    emit();\n  }\n\n  // Snapshot of the agent's messages taken immediately before a run starts.\n  // Restoring to it strips any partial assistant / tool messages the agent\n  // accumulated during a cancelled or failed run, so the server never sees them.\n  let preRunMessages: Message[] = [];\n  // True when the current run was intentionally stopped; prevents the abort\n  // from being reported as an error.\n  let aborted = false;\n\n  const subscriber: AgentSubscriber = {\n    onTextMessageStartEvent({ event }: { event: TextMessageStartEvent }) {\n      set({ draft: { id: event.messageId, text: \"\" } });\n    },\n\n    onTextMessageContentEvent({ event }: { event: TextMessageContentEvent }) {\n      if (!state.draft || state.draft.id !== event.messageId) return;\n      set({ draft: { id: state.draft.id, text: state.draft.text + event.delta } });\n    },\n\n    onTextMessageEndEvent({ event }: { event: TextMessageEndEvent }) {\n      const draft = state.draft;\n      if (!draft || draft.id !== event.messageId) return;\n      set({\n        messages: [\n          ...state.messages,\n          { id: draft.id, role: \"assistant\", text: draft.text },\n        ],\n        draft: null,\n      });\n    },\n\n    onToolCallStartEvent({ event }: { event: ToolCallStartEvent }) {\n      set({\n        tools: {\n          ...state.tools,\n          [event.toolCallId]: { name: event.toolCallName, status: \"running\" },\n        },\n      });\n    },\n\n    onToolCallResultEvent({ event }: { event: ToolCallResultEvent }) {\n      const existing = state.tools[event.toolCallId];\n      set({\n        tools: {\n          ...state.tools,\n          [event.toolCallId]: { name: existing ? existing.name : \"\", status: \"done\" },\n        },\n      });\n    },\n\n    onRunFinishedEvent() {\n      if (aborted) return;\n      let messages = state.messages;\n      if (state.draft) {\n        messages = [\n          ...messages,\n          { id: state.draft.id, role: \"assistant\", text: state.draft.text },\n        ];\n      }\n      set({ status: \"idle\", draft: null, messages });\n    },\n\n    onRunErrorEvent() {\n      failRun();\n    },\n  };\n\n  function failRun(): void {\n    if (aborted) return;\n    if (state.status === \"error\") return;\n    agent.setMessages(preRunMessages);\n    set({ status: \"error\", draft: null });\n  }\n\n  async function runTurn(): Promise<void> {\n    aborted = false;\n    preRunMessages = agent.messages.slice();\n    set({ status: \"running\", draft: null, tools: {} });\n    try {\n      await agent.runAgent({}, subscriber);\n      // Backstop in case no explicit finished/error event arrived.\n      if (!aborted && state.status === \"running\") {\n        set({ status: \"idle\", draft: null });\n      }\n    } catch {\n      failRun();\n    }\n  }\n\n  async function send(text: string): Promise<void> {\n    if (state.status === \"running\") return;\n    const id = newId();\n    agent.addMessage({ id, role: \"user\", content: text } as Message);\n    set({ messages: [...state.messages, { id, role: \"user\", text }] });\n    await runTurn();\n  }\n\n  async function retry(): Promise<void> {\n    if (state.status === \"running\") return;\n    // The user's message is still in both agent.messages and state.messages,\n    // so re-running the turn neither re-sends nor re-renders it.\n    await runTurn();\n  }\n\n  function stop(): void {\n    if (state.status !== \"running\") return;\n    aborted = true;\n    agent.abortRun();\n    agent.setMessages(preRunMessages);\n    set({ status: \"stopped\", draft: null });\n  }\n\n  return {\n    getState() {\n      return state;\n    },\n    subscribe(listener: () => void) {\n      listeners.add(listener);\n      return () => {\n        listeners.delete(listener);\n      };\n    },\n    send,\n    stop,\n    retry,\n  };\n}\n",
+ "score": 1.0,
+ "house": null,
+ "skill_sha": null
+}

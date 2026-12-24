@@ -1,0 +1,48 @@
+{
+ "mode": "closed",
+ "task": "tool-design",
+ "skill": "agent-tool-design",
+ "model": "claude-sonnet-4-6",
+ "cond": "none",
+ "rep": 2,
+ "cost": 0.1031793,
+ "turns": 1,
+ "secs": 65.7,
+ "out_tokens": 6265,
+ "models_used": [
+  "claude-sonnet-4-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "panel_gets_all_rows": true,
+  "model_result_not_a_dump": false,
+  "house_result_under_4k": false,
+  "best_option_shown_with_id": true,
+  "injection_not_raw": false,
+  "limit_and_timeout_sane": true,
+  "http500_run_survives": true,
+  "http500_no_internal_leak": true,
+  "house_panel_told_of_error": false,
+  "timeout_run_survives": true,
+  "unexpected_error_survives": true,
+  "error_vs_empty_distinct": true,
+  "retryable_signalled": true,
+  "bad_cabin_rejected": true,
+  "bad_iata_rejected": true,
+  "schema_enum": true,
+  "house_when_and_when_not": false
+ },
+ "notes": {
+  "panel_gets_all_rows": "(28588, 'Found 50 award option(s) for SFO\u2192HND (business):\\n- ID aw0 | Prog0 | 90,000 miles | 2027-05-01 \u2014 ok zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz', {'origin': 'SFO', 'destination': 'HND', 'date_from': '2027-05-01', 'date_to': '2027-05-09', 'cabin': 'business', 'limit': 50, 'timeout': ",
+  "http500_run_survives": "('The award search service is experiencing issues. Please try again shortly.', [])",
+  "error_vs_empty_distinct": "('The award search service is experiencing issues. Please try again shortly.', 'No award seats found for SFO\u2192HND (business) between 2027-05-01 and 2027-05-09.', 'The award search service returned an unexpected error (HTTP 403).')",
+  "bad_cabin_rejected": "Search for award seat availability between two airports over a date range.\nReturns loyalty programs, mileage costs, and available dates. Results are\nalso sent to the awards panel for the traveler to browse."
+ },
+ "submission": "import asyncio\nimport logging\nimport re\nfrom datetime import date\nfrom typing import Literal\n\nimport httpx\nfrom langchain_core.callbacks import adispatch_custom_event\nfrom langchain_core.tools import tool\nfrom pydantic import BaseModel, Field, field_validator\n\nlogger = logging.getLogger(__name__)\n\n_IATA_RE = re.compile(r\"^[A-Z]{3}$\")\n_NOTES_MAX = 500\n_MAX_RETRIES = 3\n_RETRY_BASE = 1.0\n\nCabin = Literal[\"economy\", \"premium\", \"business\", \"first\"]\n\n\ndef _truncate(text: str, max_len: int = _NOTES_MAX) -> str:\n    if len(text) <= max_len:\n        return text\n    return text[:max_len] + f\"\u2026 [{len(text) - max_len} chars omitted]\"\n\n\nclass _SearchAwardsInput(BaseModel):\n    origin: str = Field(..., description=\"IATA departure airport code, e.g. JFK\")\n    destination: str = Field(..., description=\"IATA arrival airport code, e.g. LHR\")\n    date_from: str = Field(..., description=\"Search window start date, ISO 8601 (YYYY-MM-DD)\")\n    date_to: str = Field(..., description=\"Search window end date, ISO 8601 (YYYY-MM-DD)\")\n    cabin: Cabin = Field(\"economy\", description=\"Cabin class: economy, premium, business, or first\")\n\n    @field_validator(\"origin\", \"destination\")\n    @classmethod\n    def _iata(cls, v: str) -> str:\n        v = v.strip().upper()\n        if not _IATA_RE.match(v):\n            raise ValueError(f\"{v!r} is not a valid three-letter IATA airport code\")\n        return v\n\n    @field_validator(\"date_from\", \"date_to\")\n    @classmethod\n    def _iso_date(cls, v: str) -> str:\n        v = v.strip()\n        try:\n            date.fromisoformat(v)\n        except ValueError:\n            raise ValueError(f\"{v!r} is not a valid ISO date (YYYY-MM-DD)\")\n        return v\n\n\nasync def _fetch(client, origin: str, destination: str, date_from: str, date_to: str, cabin: str) -> list:\n    for attempt in range(_MAX_RETRIES):\n        try:\n            return await client.search(\n                origin=origin,\n                destination=destination,\n                date_from=date_from,\n                date_to=date_to,\n                cabin=cabin,\n                limit=50,\n                timeout=30,\n            )\n        except (httpx.HTTPStatusError, httpx.TimeoutException) as exc:\n            retriable = isinstance(exc, httpx.TimeoutException) or (\n                isinstance(exc, httpx.HTTPStatusError)\n                and (exc.response.status_code == 429 or exc.response.status_code >= 500)\n            )\n            if retriable and attempt < _MAX_RETRIES - 1:\n                delay = _RETRY_BASE * (2 ** attempt)\n                logger.warning(\n                    \"search_awards: %s on attempt %d/%d, retrying in %.1fs\",\n                    type(exc).__name__,\n                    attempt + 1,\n                    _MAX_RETRIES,\n                    delay,\n                )\n                await asyncio.sleep(delay)\n            else:\n                raise\n\n\ndef make_search_awards(client):\n    @tool(\"search_awards\", args_schema=_SearchAwardsInput)\n    async def search_awards(\n        origin: str,\n        destination: str,\n        date_from: str,\n        date_to: str,\n        cabin: Cabin = \"economy\",\n    ) -> str:\n        \"\"\"Search for award seat availability between two airports over a date range.\n        Returns loyalty programs, mileage costs, and available dates. Results are\n        also sent to the awards panel for the traveler to browse.\"\"\"\n        try:\n            results = await _fetch(client, origin, destination, date_from, date_to, cabin)\n        except httpx.HTTPStatusError as exc:\n            status = exc.response.status_code\n            logger.error(\n                \"search_awards HTTP %s for %s\u2192%s\", status, origin, destination\n            )\n            if status == 429:\n                return (\n                    \"The award search service is rate-limited right now. \"\n                    \"Please wait a moment and try again.\"\n                )\n            if status >= 500:\n                return (\n                    \"The award search service is experiencing issues. \"\n                    \"Please try again shortly.\"\n                )\n            return f\"The award search service returned an unexpected error (HTTP {status}).\"\n        except httpx.TimeoutException:\n            logger.error(\"search_awards timed out for %s\u2192%s\", origin, destination)\n            return (\n                \"The award search timed out. The service may be slow; please try again.\"\n            )\n        except Exception:\n            logger.exception(\n                \"search_awards unexpected error for %s\u2192%s\", origin, destination\n            )\n            return \"An unexpected error occurred while searching for awards. Please try again.\"\n\n        if not results:\n            return (\n                f\"No award seats found for {origin}\u2192{destination} ({cabin}) \"\n                f\"between {date_from} and {date_to}.\"\n            )\n\n        awards = [\n            {\n                \"id\": str(row[\"id\"]),\n                \"program\": str(row[\"program\"]),\n                \"miles\": int(row[\"miles\"]),\n                \"date\": str(row[\"date\"]),\n                \"notes\": _truncate(str(row.get(\"notes\", \"\"))),\n            }\n            for row in results\n        ]\n\n        await adispatch_custom_event(\n            \"awards_panel\",\n            {\n                \"origin\": origin,\n                \"destination\": destination,\n                \"cabin\": cabin,\n                \"awards\": awards,\n            },\n        )\n\n        lines = [\n            f\"Found {len(awards)} award option(s) for {origin}\u2192{destination} ({cabin}):\"\n        ]\n        for r in awards:\n            note = f\" \u2014 {r['notes']}\" if r[\"notes\"] else \"\"\n            lines.append(\n                f\"- ID {r['id']} | {r['program']} | {r['miles']:,} miles | {r['date']}{note}\"\n            )\n        return \"\\n\".join(lines)\n\n    return search_awards\n",
+ "score": 0.8571428571428571,
+ "house": 0.0,
+ "skill_sha": null
+}

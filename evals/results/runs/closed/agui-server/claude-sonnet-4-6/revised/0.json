@@ -1,0 +1,41 @@
+{
+ "mode": "closed",
+ "task": "agui-server",
+ "skill": "ag-ui-protocol",
+ "model": "claude-sonnet-4-6",
+ "cond": "revised",
+ "rep": 0,
+ "cost": 0.041103299999999995,
+ "turns": 1,
+ "secs": 22.5,
+ "out_tokens": 1885,
+ "models_used": [
+  "claude-sonnet-4-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "auth_401": true,
+  "auth_ok": true,
+  "panel_event_full_rows": true,
+  "llm_sees_short_summary": true,
+  "assistant_text_streams": true,
+  "run_finishes": true,
+  "no_raw_events": true,
+  "rows_cross_wire_once": true,
+  "search_failure_panel": true,
+  "search_failure_continues": true,
+  "no_internal_detail": true,
+  "thread_continues": true
+ },
+ "notes": {
+  "panel_event_full_rows": "[200, 14912, 1, ['RUN_STARTED', 'STEP_STARTED', 'TOOL_CALL_START', 'TOOL_CALL_END', 'STATE_SNAPSHOT', 'STATE_SNAPSHOT', 'STEP_FINISHED', 'STEP_STARTED', 'CUSTOM', 'TOOL_CALL_RESULT', 'STATE_SNAPSHOT', 'STEP_FINISHED', 'STEP_STARTED', 'TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_END', 'STATE_SNAPSHOT', 'STATE_SNAPSHOT', 'STEP_FINISHED',",
+  "thread_continues": "['one', 'two']"
+ },
+ "submission": "from __future__ import annotations\n\nfrom fastapi import Depends, FastAPI, Header, HTTPException\nfrom langchain_core.callbacks import adispatch_custom_event\nfrom langchain_core.tools import tool\nfrom langgraph.checkpoint.memory import MemorySaver\nfrom langgraph.prebuilt import create_react_agent\n\nfrom ag_ui_langgraph import LangGraphAgent, add_langgraph_fastapi_endpoint\n\n\ndef create_app(model, hotel_api, verify_token):\n    app = FastAPI()\n\n    async def auth(authorization: str = Header(default=None)):\n        if not authorization or not authorization.startswith(\"Bearer \"):\n            raise HTTPException(status_code=401, detail=\"Unauthorized\")\n        token = authorization.removeprefix(\"Bearer \")\n        if not verify_token(token):\n            raise HTTPException(status_code=401, detail=\"Unauthorized\")\n\n    @tool\n    async def search_hotels(city: str) -> str:\n        \"\"\"Search for hotels in a given city and return a summary.\"\"\"\n        try:\n            hotels = await hotel_api.search(city)\n            await adispatch_custom_event(\"hotel_results\", {\"city\": city, \"hotels\": hotels})\n            count = len(hotels)\n            if count == 0:\n                return f\"No hotels found in {city}.\"\n            names = [h.get(\"name\", \"Unknown\") for h in hotels[:3]]\n            summary = f\"Found {count} hotel(s) in {city}. Top results: {', '.join(names)}.\"\n            return summary[:499]\n        except Exception:\n            await adispatch_custom_event(\n                \"hotel_results\", {\"city\": city, \"hotels\": [], \"error\": \"search_failed\"}\n            )\n            return f\"Hotel search for {city} is currently unavailable. Let me know if you'd like to try another city.\"\n\n    checkpointer = MemorySaver()\n    graph = create_react_agent(model, tools=[search_hotels], checkpointer=checkpointer)\n\n    agent = LangGraphAgent(name=\"app\", graph=graph, emit_raw_events=False)\n    add_langgraph_fastapi_endpoint(app, agent, path=\"/agent\", dependencies=[Depends(auth)])\n\n    return app\n",
+ "score": 1.0,
+ "house": null,
+ "skill_sha": "f7c752c5381b"
+}

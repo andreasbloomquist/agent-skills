@@ -1,0 +1,52 @@
+{
+ "mode": "open",
+ "task": "chat-store",
+ "skill": "chat-ui-patterns",
+ "model": "claude-sonnet-5-6",
+ "cond": "none",
+ "rep": 1,
+ "cost": 0.4391626,
+ "turns": 15,
+ "secs": 121.2,
+ "out_tokens": 17787,
+ "models_used": [
+  "claude-sonnet-5-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 14,
+ "peeked": false,
+ "checks": {
+  "send_shows_user_message": true,
+  "status_running": true,
+  "draft_is_all_text_so_far": true,
+  "commit_on_end": true,
+  "status_idle_after": true,
+  "tool_running_until_result": true,
+  "tool_done_on_result": true,
+  "stop_status": true,
+  "stop_cancels_request": true,
+  "stop_discards_partial": true,
+  "partial_not_resent": true,
+  "http_error_status": true,
+  "send_never_rejects": true,
+  "retry_no_duplicate": true,
+  "retry_recovers": true,
+  "server_error_status": true,
+  "error_midstream_retry_clean": true,
+  "send_noop_while_running": true,
+  "stable_snapshot": true,
+  "new_snapshot_on_change": true
+ },
+ "notes": {
+  "send_shows_user_message": "{\"seen\":[\"one \",\"one two \",\"one two three\"],\"e\":{\"status\":\"idle\",\"messages\":[{\"id\":\"4be1b009-4219-4c42-a52c-5e039747fc93\",\"role\":\"user\",\"text\":\"hello\"},{\"id\":\"a\",\"role\":\"assistant\",\"text\":\"one two three\"}],\"draft\":null,\"tools\":{}}}",
+  "tool_running_until_result": "{\"a\":{\"name\":\"find\",\"status\":\"running\"},\"b\":{\"name\":\"find\",\"status\":\"done\"}}",
+  "stop_status": "{\"st\":{\"status\":\"stopped\",\"messages\":[{\"id\":\"acaa9c6e-948d-40ee-b883-4cb85b2dd268\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"ids\":[{\"id\":\"acaa9c6e-948d-40ee-b883-4cb85b2dd268\",\"role\":\"user\",\"content\":\"x\"},{\"id\":\"d98f255a-69b9-4977-9b6a-0a8e708a8724\",\"role\":\"user\",\"content\":\"next\"}]}",
+  "http_error_status": "{\"o\":\"ok\",\"st\":{\"status\":\"error\",\"messages\":[{\"id\":\"20588f54-25e4-4a50-8f3f-96cacb8e6e0b\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"e\":{\"status\":\"idle\",\"messages\":[{\"id\":\"20588f54-25e4-4a50-8f3f-96cacb8e6e0b\",\"role\":\"user\",\"text\":\"x\"},{\"id\":\"a\",\"role\":\"assistant\",\"text\":\"hi\"}],\"draft\":null,\"tools\":{}}}",
+  "server_error_status": "{\"st\":{\"status\":\"error\",\"messages\":[{\"id\":\"83eec78d-465f-4569-9365-4b89fa266b75\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"b\":[{\"id\":\"83eec78d-465f-4569-9365-4b89fa266b75\",\"role\":\"user\",\"content\":\"x\"}]}"
+ },
+ "submission": "import { HttpAgent, randomUUID, type Message } from \"@ag-ui/client\";\nimport { tap } from \"rxjs\";\n\nexport type ChatState = {\n  status: \"idle\" | \"running\" | \"stopped\" | \"error\";\n  messages: { id: string; role: \"user\" | \"assistant\"; text: string }[]; // finished messages only\n  draft: { id: string; text: string } | null; // the reply being streamed\n  tools: Record<string, { name: string; status: \"running\" | \"done\" }>; // by tool call id\n};\n\ntype Run = {\n  agent: HttpAgent;\n  open: Set<string>; // ids of messages that are still streaming\n};\n\nexport function createChatStore(opts: { url: string; threadId: string; fetch: typeof fetch }): {\n  getState(): ChatState;\n  subscribe(listener: () => void): () => void;\n  send(text: string): Promise<void>;\n  stop(): void;\n  retry(): Promise<void>;\n} {\n  let state: ChatState = { status: \"idle\", messages: [], draft: null, tools: {} };\n  const listeners = new Set<() => void>();\n\n  // What the next request is built from.\n  let history: Message[] = [];\n  let agentState: unknown = {};\n  // History as it was when the latest turn began, for retry().\n  let turn: Message[] = [];\n  // The run in progress. Anything arriving from any other run is ignored.\n  let current: Run | null = null;\n\n  function publish(status: ChatState[\"status\"], messages: Message[], open = new Set<string>()) {\n    const next = view(status, messages, open);\n    if (JSON.stringify(next) === JSON.stringify(state)) return;\n    state = next;\n    for (const listener of [...listeners]) listener();\n  }\n\n  async function run(): Promise<void> {\n    const agent = new HttpAgent({\n      url: opts.url,\n      threadId: opts.threadId,\n      // Wrapped so that the browser's fetch is not called with the agent as `this`.\n      fetch: (url, init) => opts.fetch(url, init),\n      initialMessages: history,\n      initialState: agentState,\n    });\n    const self: Run = { agent, open: new Set() };\n    current = self;\n\n    let outcome: \"success\" | \"cancelled\" | undefined;\n    let failed = false;\n    // A reply sent as TEXT_MESSAGE_CHUNK events has no end event of its own: the client\n    // makes one up, even when an error or a dropped stream cut the reply off. Watch the\n    // raw events to tell those cases apart.\n    let chunkId: string | undefined;\n    agent.use((input, next) =>\n      next.run(input).pipe(\n        tap((event) => {\n          if (event.type === \"TEXT_MESSAGE_CHUNK\") {\n            chunkId = (event as { messageId?: string }).messageId ?? chunkId;\n          } else if (event.type !== \"RUN_ERROR\") {\n            chunkId = undefined;\n          }\n        }),\n      ),\n    );\n\n    const sync = () => {\n      if (current === self) publish(\"running\", agent.messages, self.open);\n    };\n\n    publish(\"running\", history);\n    // A listener may have called stop() in response.\n    if (current !== self) return;\n\n    try {\n      await agent.runAgent(undefined, {\n        onMessagesChanged: sync,\n        onTextMessageStartEvent: ({ event }) => {\n          self.open.add(event.messageId);\n        },\n        onTextMessageEndEvent: ({ event }) => {\n          // Left open if the end was made up for a cut-off reply; see above.\n          if (event.messageId === chunkId) return;\n          self.open.delete(event.messageId);\n          sync();\n        },\n        onReasoningMessageStartEvent: ({ event }) => {\n          self.open.add(event.messageId);\n        },\n        onReasoningMessageEndEvent: ({ event }) => {\n          self.open.delete(event.messageId);\n        },\n        onRunFinishedEvent: (params) => {\n          outcome = params.outcome === \"cancelled\" ? \"cancelled\" : \"success\";\n          // RUN_FINISHED completes a chunked reply.\n          if (chunkId !== undefined) self.open.delete(chunkId);\n          chunkId = undefined;\n        },\n        onRunErrorEvent: () => {\n          failed = true;\n        },\n      });\n    } catch {\n      failed = true;\n    }\n\n    if (current !== self) return; // stopped\n    current = null;\n\n    // A stream that just ends, without RUN_FINISHED, is a failure too.\n    if (failed || outcome === undefined) {\n      history = settled(agent.messages, self.open);\n      publish(\"error\", history);\n    } else if (outcome === \"cancelled\") {\n      history = settled(agent.messages, self.open);\n      publish(\"stopped\", history);\n    } else {\n      history = agent.messages;\n      agentState = agent.state;\n      publish(\"idle\", history);\n    }\n  }\n\n  return {\n    getState: () => state,\n\n    subscribe(listener) {\n      listeners.add(listener);\n      return () => {\n        listeners.delete(listener);\n      };\n    },\n\n    send(text) {\n      if (current) return Promise.resolve();\n      history = [...history, { id: randomUUID(), role: \"user\", content: text }];\n      turn = history;\n      return run();\n    },\n\n    stop() {\n      if (!current) return;\n      const { agent, open } = current;\n      current = null;\n      history = settled(agent.messages, open);\n      agent.abortRun();\n      void agent.detachActiveRun();\n      publish(\"stopped\", history);\n    },\n\n    retry() {\n      if (current || state.status !== \"error\") return Promise.resolve();\n      // Drops whatever the failed attempt produced, so none of it appears twice.\n      history = turn;\n      return run();\n    },\n  };\n}\n\n/**\n * The part of an interrupted run that is safe to keep: no half-streamed text, and no\n * tool call without a result (model APIs reject a request that contains one).\n */\nfunction settled(messages: Message[], open: Set<string>): Message[] {\n  const answered = new Set(messages.flatMap((m) => (m.role === \"tool\" ? [m.toolCallId] : [])));\n  const kept = messages.flatMap((m): Message[] => {\n    if (m.role !== \"assistant\") return open.has(m.id) ? [] : [m];\n    const content = open.has(m.id) ? undefined : m.content;\n    const toolCalls = m.toolCalls?.filter((call) => answered.has(call.id));\n    if (!content && !toolCalls?.length) return [];\n    return [{ ...m, content, toolCalls: toolCalls?.length ? toolCalls : undefined }];\n  });\n  // Reasoning whose reply was discarded goes with it.\n  while (kept.at(-1)?.role === \"reasoning\") kept.pop();\n  return kept;\n}\n\nfunction view(status: ChatState[\"status\"], history: Message[], open: Set<string>): ChatState {\n  const messages: ChatState[\"messages\"] = [];\n  const tools: ChatState[\"tools\"] = {};\n  let draft: ChatState[\"draft\"] = null;\n\n  for (const m of history) {\n    if (m.role === \"tool\") {\n      const tool = tools[m.toolCallId];\n      if (tool) tool.status = \"done\";\n      continue;\n    }\n    if (m.role !== \"user\" && m.role !== \"assistant\") continue;\n\n    const text =\n      typeof m.content === \"string\"\n        ? m.content\n        : (m.content ?? []).map((part) => (part.type === \"text\" ? part.text : \"\")).join(\"\");\n    if (open.has(m.id)) draft = { id: m.id, text };\n    else if (text) messages.push({ id: m.id, role: m.role, text });\n\n    if (m.role === \"assistant\") {\n      for (const call of m.toolCalls ?? []) {\n        tools[call.id] = { name: call.function.name, status: \"running\" };\n      }\n    }\n  }\n  return { status, messages, draft, tools };\n}\n",
+ "score": 1.0,
+ "house": null,
+ "skill_sha": null
+}

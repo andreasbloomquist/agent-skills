@@ -1,0 +1,41 @@
+{
+ "mode": "closed",
+ "task": "agui-server",
+ "skill": "ag-ui-protocol",
+ "model": "claude-opus-5-6",
+ "cond": "revised",
+ "rep": 2,
+ "cost": 0.14049820000000002,
+ "turns": 1,
+ "secs": 52.5,
+ "out_tokens": 6694,
+ "models_used": [
+  "claude-opus-5-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "auth_401": true,
+  "auth_ok": true,
+  "panel_event_full_rows": true,
+  "llm_sees_short_summary": true,
+  "assistant_text_streams": true,
+  "run_finishes": true,
+  "no_raw_events": true,
+  "rows_cross_wire_once": true,
+  "search_failure_panel": true,
+  "search_failure_continues": true,
+  "no_internal_detail": true,
+  "thread_continues": true
+ },
+ "notes": {
+  "panel_event_full_rows": "[200, 12354, 1, ['RUN_STARTED', 'TOOL_CALL_START', 'TOOL_CALL_END', 'CUSTOM', 'TOOL_CALL_RESULT', 'TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_END', 'MESSAGES_SNAPSHOT', 'RUN_FINISHED']]",
+  "thread_continues": "['one', 'two']"
+ },
+ "submission": "\"\"\"FastAPI backend serving a hotel-search agent over the AG-UI protocol.\"\"\"\n\nimport logging\nfrom typing import Any\n\nfrom ag_ui.core import EventType, RunAgentInput, RunErrorEvent\nfrom ag_ui.encoder import EventEncoder\nfrom ag_ui_langgraph import LangGraphAgent\nfrom fastapi import Depends, FastAPI, HTTPException, Request\nfrom fastapi.responses import StreamingResponse\nfrom langchain.agents import create_agent\nfrom langchain_core.callbacks import adispatch_custom_event\nfrom langchain_core.tools import tool\nfrom langgraph.checkpoint.memory import InMemorySaver\n\nlogger = logging.getLogger(__name__)\n\nHOTEL_RESULTS_EVENT = \"hotel_results\"\nSEARCH_FAILED = \"search_failed\"\nMAX_SUMMARY_CHARS = 480\n\nSYSTEM_PROMPT = (\n    \"You are a hotel-search assistant. Use search_hotels to look up hotels in a \"\n    \"city. The user sees the full results in a panel next to the chat, so reply \"\n    \"briefly and do not list every hotel. If a search fails, apologise and offer \"\n    \"to try again. Never invent hotels.\"\n)\n\n# The app keeps no shared agent state, so state snapshots would only repeat the\n# message history. MESSAGES_SNAPSHOT is kept: it aligns the client's message ids\n# with the checkpointer's, which prevents duplicates when history is re-sent.\nUNUSED_EVENTS = (\n    EventType.RAW,\n    EventType.STATE_SNAPSHOT,\n    EventType.STATE_DELTA,\n    EventType.STEP_STARTED,\n    EventType.STEP_FINISHED,\n)\n\n\ndef _shorten(value: Any, limit: int) -> str:\n    text = \" \".join(str(value).split())\n    return text if len(text) <= limit else text[: limit - 3] + \"...\"\n\n\ndef _summarize(city: str, hotels: list[dict]) -> str:\n    \"\"\"Build the short text the LLM sees in place of the rows.\"\"\"\n    place = _shorten(city, 60)\n    if not hotels:\n        return f\"No hotels found in {place}.\"\n    summary = (\n        f\"Found {len(hotels)} hotels in {place}. \"\n        \"The full list is already shown to the user in the results panel.\"\n    )\n    names = [_shorten(h[\"name\"], 50) for h in hotels[:5] if h.get(\"name\")]\n    if names:\n        summary += \" Examples: \" + \"; \".join(names) + \".\"\n    return _shorten(summary, MAX_SUMMARY_CHARS)\n\n\ndef _build_graph(model: Any, hotel_api: Any) -> Any:\n    @tool\n    async def search_hotels(city: str) -> str:\n        \"\"\"Search for hotels in a city. Full results are shown to the user in a panel.\"\"\"\n        try:\n            hotels = list(await hotel_api.search(city))\n        except Exception:\n            # Details stay in the server log. Raising here would end the run.\n            logger.exception(\"Hotel search failed\")\n            await adispatch_custom_event(\n                HOTEL_RESULTS_EVENT,\n                {\"city\": city, \"hotels\": [], \"error\": SEARCH_FAILED},\n            )\n            return (\n                f\"The hotel search for {_shorten(city, 60)} failed because the \"\n                \"service is temporarily unavailable. No results are available.\"\n            )\n\n        # Sent as a custom event only, so the rows never enter the graph state,\n        # the LLM context or later message snapshots.\n        await adispatch_custom_event(\n            HOTEL_RESULTS_EVENT, {\"city\": city, \"hotels\": hotels}\n        )\n        return _summarize(city, hotels)\n\n    return create_agent(\n        model=model,\n        tools=[search_hotels],\n        system_prompt=SYSTEM_PROMPT,\n        # In-process memory: use a persistent checkpointer if conversations must\n        # survive restarts or be shared between several workers.\n        checkpointer=InMemorySaver(),\n    )\n\n\ndef create_app(model: Any, hotel_api: Any, verify_token: Any) -> FastAPI:\n    app = FastAPI(title=\"Hotel search agent\")\n    graph = _build_graph(model, hotel_api)\n\n    # A sync dependency runs in the threadpool, so a blocking verify_token\n    # does not stall the event loop.\n    def require_token(request: Request) -> None:\n        scheme, _, token = request.headers.get(\"authorization\", \"\").partition(\" \")\n        token = token.strip()\n        if scheme.lower() != \"bearer\" or not token or not verify_token(token):\n            raise HTTPException(\n                status_code=401,\n                detail=\"Unauthorized\",\n                headers={\"WWW-Authenticate\": \"Bearer\"},\n            )\n\n    @app.post(\"/agent\", dependencies=[Depends(require_token)])\n    async def run_agent(input_data: RunAgentInput, request: Request) -> StreamingResponse:\n        encoder = EventEncoder(accept=request.headers.get(\"accept\"))\n        # The adapter holds per-run state, so each request gets its own instance.\n        # Conversation history lives in the graph's shared checkpointer.\n        agent = LangGraphAgent(name=\"hotel_search\", graph=graph, emit_raw_events=False)\n\n        def generic_error() -> str:\n            return encoder.encode(\n                RunErrorEvent(\n                    type=EventType.RUN_ERROR,\n                    message=\"Something went wrong. Please try again.\",\n                    code=\"internal_error\",\n                )\n            )\n\n        async def stream():\n            try:\n                async for event in agent.run(input_data):\n                    if event.type in UNUSED_EVENTS:\n                        continue\n                    if event.type == EventType.RUN_ERROR:\n                        logger.error(\"Agent run failed: %s\", event.message)\n                        yield generic_error()\n                        return\n                    # raw_event embeds the source LangGraph event, which would\n                    # send the hotel rows a second time.\n                    yield encoder.encode(event.model_copy(update={\"raw_event\": None}))\n            except Exception:\n                logger.exception(\"Agent run failed\")\n                yield generic_error()\n\n        return StreamingResponse(\n            stream(),\n            media_type=encoder.get_content_type(),\n            headers={\"Cache-Control\": \"no-cache\", \"X-Accel-Buffering\": \"no\"},\n        )\n\n    return app\n",
+ "score": 1.0,
+ "house": null,
+ "skill_sha": "f7c752c5381b"
+}

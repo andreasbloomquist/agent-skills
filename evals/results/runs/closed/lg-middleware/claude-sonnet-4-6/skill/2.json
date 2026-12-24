@@ -1,0 +1,42 @@
+{
+ "mode": "closed",
+ "task": "lg-middleware",
+ "skill": "langgraph-patterns",
+ "model": "claude-sonnet-4-6",
+ "cond": "skill",
+ "rep": 2,
+ "cost": 0.0612573,
+ "turns": 1,
+ "secs": 14.9,
+ "out_tokens": 1139,
+ "models_used": [
+  "claude-sonnet-4-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "basic_reply": true,
+  "help_text": true,
+  "help_skips_llm": true,
+  "limit_caps_calls": true,
+  "limit_text": true,
+  "three_calls_allowed": true,
+  "budget_resets_next_turn": true,
+  "tier_in_system_prompt": true,
+  "stream_yields_str": true,
+  "stream_incremental": true,
+  "stream_help": false
+ },
+ "notes": {
+  "help_text": "0",
+  "limit_caps_calls": "3",
+  "stream_yields_str": "['one ', 'two ', 'three ', 'four']",
+  "stream_help": "[]"
+ },
+ "submission": "from __future__ import annotations\n\nimport asyncio\nfrom dataclasses import dataclass\nfrom typing import Any, AsyncGenerator\n\nfrom langchain.agents import create_agent\nfrom langchain.agents.middleware import (\n    AgentMiddleware,\n    AgentState,\n    ModelRequest,\n    ModelCallLimitMiddleware,\n    hook_config,\n)\nfrom langchain_core.messages import AIMessage, HumanMessage, SystemMessage\nfrom langgraph.runtime import Runtime\nfrom typing import NotRequired\n\n\nHELP_TEXT = \"Welcome! I can help you with account questions, billing, and technical support. Type your question to get started.\"\nLIMIT_TEXT = \"I've reached the maximum number of steps for this request. Please try again or rephrase your question.\"\n\n\n@dataclass\nclass Ctx:\n    tier: str\n\n\nclass _HelpMiddleware(AgentMiddleware):\n    @hook_config(can_jump_to=[\"end\"])\n    async def abefore_agent(self, state: AgentState, runtime: Runtime) -> dict[str, Any] | None:\n        messages = state[\"messages\"]\n        for msg in reversed(messages):\n            if isinstance(msg, HumanMessage):\n                text = msg.content if isinstance(msg.content, str) else (\n                    \"\".join(b[\"text\"] for b in msg.content if isinstance(b, dict) and b.get(\"type\") == \"text\")\n                )\n                if text.startswith(\"/help\"):\n                    return {\"jump_to\": \"end\", \"messages\": [AIMessage(content=HELP_TEXT)]}\n                break\n        return None\n\n\nclass _TierPromptMiddleware(AgentMiddleware):\n    async def awrap_model_call(self, request: ModelRequest, handler):\n        tier = \"\"\n        if request.runtime and request.runtime.context:\n            tier = request.runtime.context.tier\n        extra = f\"\\n\\nCustomer tier: {tier}\" if tier else \"\"\n        current = request.system_message\n        if current is not None:\n            if isinstance(current.content, str):\n                new_content = current.content + extra\n            else:\n                new_content = list(current.content) + [{\"type\": \"text\", \"text\": extra}]\n            new_system = SystemMessage(content=new_content)\n        else:\n            new_system = SystemMessage(content=f\"You are a helpful support assistant.{extra}\")\n        return await handler(request.override(system_message=new_system))\n\n\nclass _LimitState(AgentState):\n    _llm_call_count: NotRequired[int]\n\n\nclass _LimitMiddleware(AgentMiddleware):\n    state_schema = _LimitState\n\n    @hook_config(can_jump_to=[\"end\"])\n    async def abefore_model(self, state: _LimitState, runtime: Runtime) -> dict[str, Any] | None:\n        count = state.get(\"_llm_call_count\", 0)\n        if count >= 3:\n            return {\n                \"jump_to\": \"end\",\n                \"messages\": [AIMessage(content=LIMIT_TEXT)],\n                \"_llm_call_count\": 0,\n            }\n        return None\n\n    async def aafter_model(self, state: _LimitState, runtime: Runtime) -> dict[str, Any] | None:\n        count = state.get(\"_llm_call_count\", 0)\n        return {\"_llm_call_count\": count + 1}\n\n    @hook_config(can_jump_to=[\"end\"])\n    async def aafter_agent(self, state: _LimitState, runtime: Runtime) -> dict[str, Any] | None:\n        return {\"_llm_call_count\": 0}\n\n\ndef build_agent(model, tools, checkpointer=None):\n    middleware = [\n        _HelpMiddleware(),\n        _LimitMiddleware(),\n        _TierPromptMiddleware(),\n    ]\n    return create_agent(\n        model,\n        tools,\n        middleware=middleware,\n        context_schema=Ctx,\n        checkpointer=checkpointer,\n    )\n\n\nasync def stream_text(agent, text: str, thread_id: str, ctx: Ctx) -> AsyncGenerator[str, None]:\n    config = {\"configurable\": {\"thread_id\": thread_id}}\n    input_msg = {\"messages\": [HumanMessage(content=text)]}\n    async for ev in agent.astream_events(input_msg, config=config, context=ctx, version=\"v2\"):\n        if ev[\"event\"] == \"on_chat_model_stream\":\n            chunk = ev[\"data\"][\"chunk\"]\n            token = chunk.text\n            if token:\n                yield token\n",
+ "score": 0.9090909090909091,
+ "house": null,
+ "skill_sha": "532659286653"
+}

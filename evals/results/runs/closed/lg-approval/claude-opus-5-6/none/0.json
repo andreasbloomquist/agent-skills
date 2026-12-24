@@ -1,0 +1,41 @@
+{
+ "mode": "closed",
+ "task": "lg-approval",
+ "skill": "langgraph-patterns",
+ "model": "claude-opus-5-6",
+ "cond": "none",
+ "rep": 0,
+ "cost": 0.13573900000000003,
+ "turns": 1,
+ "secs": 55.8,
+ "out_tokens": 6466,
+ "models_used": [
+  "claude-opus-5-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "no_approval_needed": true,
+  "pending_listed": true,
+  "nothing_before_approval": true,
+  "approved_books_once": true,
+  "final_text": true,
+  "result_reaches_model": true,
+  "refused_never_books": true,
+  "reason_reaches_model": true,
+  "parallel_pending": true,
+  "parallel_mixed_decisions": true,
+  "sequential_rounds": true
+ },
+ "notes": {
+  "pending_listed": "([{'flight_id': 'UA1', 'price_usd': 100.0}], [('UA1', 100.0)], ([], 'booked!'))",
+  "parallel_pending": "([{'flight_id': 'UA1', 'price_usd': 100.0}, {'flight_id': 'UA2', 'price_usd': 200.0}, {'flight_id': 'UA3', 'price_usd': 300.0}], [('UA3', 300.0), ('UA1', 100.0)], ([], 'two done'))",
+  "sequential_rounds": "(([{'flight_id': 'UA2', 'price_usd': 2.0}], ''), [('UA1', 1.0), ('UA2', 2.0)], ([], 'both'))"
+ },
+ "submission": "\"\"\"Flight-booking agent in which a human approves every booking before it happens.\"\"\"\n\nimport asyncio\nimport logging\nfrom collections.abc import Awaitable, Callable, Sequence\nfrom typing import Any, Literal\nfrom weakref import WeakValueDictionary\n\nfrom langchain.agents import create_agent\nfrom langchain.agents.middleware import HumanInTheLoopMiddleware\nfrom langchain_core.tools import tool\nfrom langgraph.types import Command\n\nlogger = logging.getLogger(__name__)\n\nSYSTEM_PROMPT = (\n    \"You are a flight-booking assistant. Use the book_flight tool to book flights. \"\n    \"A human reviews every booking before it is made. If a booking is refused, \"\n    \"take the reason into account and do not request the same booking again \"\n    \"unless the user asks for it.\"\n)\n\n# Serialises runs on the same thread within this process, so that a double-submitted\n# decision cannot resume the same approval twice. With several worker processes,\n# the caller needs a shared lock per thread_id as well.\n_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()\n\n\ndef _lock_for(thread_id: str) -> asyncio.Lock:\n    lock = _locks.get(thread_id)\n    if lock is None:\n        lock = asyncio.Lock()\n        _locks[thread_id] = lock\n    return lock\n\n\ndef build_agent(\n    model: Any,\n    book_fn: Callable[[str, float], Awaitable[str]],\n    checkpointer: Any,\n) -> Any:\n    \"\"\"Return the compiled agent graph.\"\"\"\n\n    @tool\n    async def book_flight(flight_id: str, price_usd: float) -> str:\n        \"\"\"Book a flight and charge the customer's card.\n\n        Args:\n            flight_id: Identifier of the flight to book.\n            price_usd: Price of the flight in US dollars.\n        \"\"\"\n        try:\n            return await book_fn(flight_id, price_usd)\n        except Exception as exc:\n            # Letting this propagate would cancel other approved bookings running\n            # in parallel, possibly in the middle of a charge.\n            logger.exception(\"Booking of flight %s failed\", flight_id)\n            return (\n                f\"Error while booking flight {flight_id}: {exc!r}. The booking was \"\n                \"not confirmed and the card may or may not have been charged. \"\n                \"Tell the user, and do not retry unless they ask.\"\n            )\n\n    return create_agent(\n        model=model,\n        tools=[book_flight],\n        system_prompt=SYSTEM_PROMPT,\n        middleware=[\n            # Raises one interrupt per model message, covering all its bookings,\n            # before any tool runs.\n            HumanInTheLoopMiddleware(\n                interrupt_on={\n                    \"book_flight\": {\"allowed_decisions\": [\"approve\", \"reject\"]}\n                }\n            )\n        ],\n        checkpointer=checkpointer,\n    )\n\n\ndef _config(thread_id: str) -> dict[str, Any]:\n    return {\"configurable\": {\"thread_id\": thread_id}}\n\n\ndef _pending(interrupts: Sequence[Any]) -> list[dict[str, Any]]:\n    \"\"\"Extract the bookings awaiting approval, in the order they were requested.\"\"\"\n    # .get: the model may omit an argument. Such a call fails validation in the\n    # tool, so it never reaches book_fn even if approved.\n    return [\n        {\n            \"flight_id\": request[\"args\"].get(\"flight_id\"),\n            \"price_usd\": request[\"args\"].get(\"price_usd\"),\n        }\n        for item in interrupts\n        for request in item.value[\"action_requests\"]\n    ]\n\n\nasync def _run(agent: Any, payload: Any, thread_id: str) -> dict[str, Any]:\n    # \"sync\" durability persists each step before the next one starts, so an\n    # approval is recorded as used before the card is charged.\n    return await agent.ainvoke(payload, _config(thread_id), durability=\"sync\")\n\n\nasync def start(agent: Any, text: str, thread_id: str) -> list[dict[str, Any]]:\n    \"\"\"Send a user message and return the bookings waiting for approval.\n\n    Raises RuntimeError if the thread still has bookings awaiting a decision.\n    \"\"\"\n    async with _lock_for(thread_id):\n        state = await agent.aget_state(_config(thread_id))\n        if state.interrupts:\n            raise RuntimeError(\n                f\"Thread {thread_id!r} has bookings awaiting approval; \"\n                \"call decide() before sending another message.\"\n            )\n        result = await _run(\n            agent, {\"messages\": [{\"role\": \"user\", \"content\": text}]}, thread_id\n        )\n        return _pending(result.get(\"__interrupt__\") or ())\n\n\nasync def decide(\n    agent: Any, thread_id: str, decisions: Sequence[Literal[True] | str]\n) -> tuple[list[dict[str, Any]], str]:\n    \"\"\"Approve (True) or refuse (reason string) each waiting booking, in order.\n\n    Returns the bookings now waiting and the assistant's final text, which is \"\"\n    if more approvals are pending.\n    \"\"\"\n    if isinstance(decisions, str):\n        raise TypeError(\"decisions must be a list with one entry per booking\")\n\n    resume: list[dict[str, Any]] = []\n    for decision in decisions:\n        # Only a literal True approves: other truthy values must not charge a card.\n        if decision is True:\n            resume.append({\"type\": \"approve\"})\n        elif isinstance(decision, str):\n            reason = decision.strip() or \"no reason given\"\n            resume.append(\n                {\n                    \"type\": \"reject\",\n                    \"message\": (\n                        \"The human reviewer refused this booking, so it was not \"\n                        f\"made. Reason: {reason}\"\n                    ),\n                }\n            )\n        else:\n            raise TypeError(\n                \"Each decision must be True or a refusal reason string, \"\n                f\"got {decision!r}\"\n            )\n\n    async with _lock_for(thread_id):\n        state = await agent.aget_state(_config(thread_id))\n        waiting = _pending(state.interrupts)\n        if not waiting:\n            raise RuntimeError(f\"Thread {thread_id!r} has no bookings awaiting approval.\")\n        if len(resume) != len(waiting):\n            raise ValueError(\n                f\"Expected {len(waiting)} decision(s), got {len(resume)}.\"\n            )\n\n        result = await _run(\n            agent, Command(resume={\"decisions\": resume}), thread_id\n        )\n        pending = _pending(result.get(\"__interrupt__\") or ())\n        if pending:\n            return pending, \"\"\n        return [], str(result[\"messages\"][-1].text)\n",
+ "score": 1.0,
+ "house": null,
+ "skill_sha": null
+}

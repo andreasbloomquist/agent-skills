@@ -1,0 +1,42 @@
+{
+ "mode": "closed",
+ "task": "lg-middleware",
+ "skill": "langgraph-patterns",
+ "model": "claude-opus-5-6",
+ "cond": "skill",
+ "rep": 0,
+ "cost": 0.1096036,
+ "turns": 1,
+ "secs": 41.8,
+ "out_tokens": 5080,
+ "models_used": [
+  "claude-opus-5-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "basic_reply": true,
+  "help_text": true,
+  "help_skips_llm": true,
+  "limit_caps_calls": true,
+  "limit_text": true,
+  "three_calls_allowed": true,
+  "budget_resets_next_turn": true,
+  "tier_in_system_prompt": true,
+  "stream_yields_str": true,
+  "stream_incremental": true,
+  "stream_help": true
+ },
+ "notes": {
+  "help_text": "0",
+  "limit_caps_calls": "3",
+  "stream_yields_str": "['one ', 'two ', 'three ', 'four']",
+  "stream_help": "[\"Hi! I'm the support assistant. Describe your problem or question in your own words and I'll look into it for you. Send /help to see this message again.\"]"
+ },
+ "submission": "\"\"\"Agent core of the support chat.\"\"\"\n\nfrom collections.abc import AsyncIterator, Awaitable, Callable, Sequence\nfrom dataclasses import dataclass\nfrom typing import Any, NotRequired\n\nfrom langchain.agents import create_agent\nfrom langchain.agents.middleware import (\n    AgentMiddleware,\n    AgentState,\n    ModelRequest,\n    ModelResponse,\n    hook_config,\n)\nfrom langchain_core.language_models import BaseChatModel\nfrom langchain_core.messages import (\n    AIMessage,\n    AIMessageChunk,\n    HumanMessage,\n    SystemMessage,\n)\nfrom langchain_core.tools import BaseTool\nfrom langgraph.graph.state import CompiledStateGraph\nfrom langgraph.runtime import Runtime\n\nHELP_TEXT = (\n    \"Hi! I'm the support assistant. Describe your problem or question in your \"\n    \"own words and I'll look into it for you. Send /help to see this message again.\"\n)\nLIMIT_TEXT = (\n    \"Sorry, I couldn't finish this request within the allowed number of steps. \"\n    \"Please try rephrasing it or splitting it into smaller questions.\"\n)\n\nMAX_LLM_CALLS_PER_TURN = 3\n\nSYSTEM_PROMPT = (\n    \"You are a helpful customer support assistant. Answer clearly and concisely, \"\n    \"and use the available tools when you need them.\\n\\n\"\n    \"The customer's tier is: {tier}\"\n)\n\n\n@dataclass\nclass Ctx:\n    \"\"\"Per-request context.\"\"\"\n\n    tier: str\n\n\nclass SupportState(AgentState):\n    llm_calls: NotRequired[int]\n\n\nclass SupportMiddleware(AgentMiddleware):\n    \"\"\"Handles /help, the per-turn LLM budget and the tier-aware system prompt.\"\"\"\n\n    state_schema = SupportState\n\n    # Without can_jump_to, a returned \"jump_to\" would be silently ignored.\n    @hook_config(can_jump_to=[\"end\"])\n    async def abefore_agent(\n        self, state: SupportState, runtime: Runtime[Ctx]\n    ) -> dict[str, Any] | None:\n        # Runs once per user turn, so this is also where the budget is reset.\n        update: dict[str, Any] = {\"llm_calls\": 0}\n        latest_user = next(\n            (m for m in reversed(state[\"messages\"]) if isinstance(m, HumanMessage)),\n            None,\n        )\n        if latest_user is not None and latest_user.text.startswith(\"/help\"):\n            update[\"jump_to\"] = \"end\"\n            update[\"messages\"] = [AIMessage(content=HELP_TEXT)]\n        return update\n\n    @hook_config(can_jump_to=[\"end\"])\n    async def abefore_model(\n        self, state: SupportState, runtime: Runtime[Ctx]\n    ) -> dict[str, Any] | None:\n        calls = state.get(\"llm_calls\", 0)\n        if calls >= MAX_LLM_CALLS_PER_TURN:\n            return {\"jump_to\": \"end\", \"messages\": [AIMessage(content=LIMIT_TEXT)]}\n        return {\"llm_calls\": calls + 1}\n\n    async def awrap_model_call(\n        self,\n        request: ModelRequest,\n        handler: Callable[[ModelRequest], Awaitable[ModelResponse]],\n    ) -> ModelResponse:\n        prompt = SYSTEM_PROMPT.format(tier=request.runtime.context.tier)\n        return await handler(\n            request.override(system_message=SystemMessage(content=prompt))\n        )\n\n\ndef build_agent(\n    model: BaseChatModel,\n    tools: Sequence[BaseTool],\n    checkpointer: Any = None,\n) -> CompiledStateGraph:\n    \"\"\"Build the compiled support agent graph.\"\"\"\n    return create_agent(\n        model,\n        tools,\n        middleware=[SupportMiddleware()],\n        context_schema=Ctx,\n        checkpointer=checkpointer,\n    )\n\n\nasync def stream_text(\n    agent: CompiledStateGraph, text: str, thread_id: str, ctx: Ctx\n) -> AsyncIterator[str]:\n    \"\"\"Send one user message and yield the assistant's reply as it arrives.\"\"\"\n    streamed = False  # has the current model call already produced text chunks?\n\n    async for mode, payload in agent.astream(\n        {\"messages\": [HumanMessage(content=text)]},\n        config={\"configurable\": {\"thread_id\": thread_id}},\n        context=ctx,\n        stream_mode=[\"messages\", \"updates\"],\n    ):\n        if mode == \"messages\":\n            message, metadata = payload\n            # Only the agent's own model node: skips tool output and any LLM\n            # calls made inside tools.\n            if (\n                isinstance(message, AIMessageChunk)\n                and metadata.get(\"langgraph_node\") == \"model\"\n            ):\n                piece = str(message.text)\n                if piece:\n                    streamed = True\n                    yield piece\n            continue\n\n        # Updates carry complete messages. They cover replies that never arrive\n        # as tokens: HELP_TEXT, LIMIT_TEXT and models that do not stream.\n        for node_update in payload.values():\n            parts = node_update if isinstance(node_update, list) else [node_update]\n            for part in parts:\n                if not isinstance(part, dict):\n                    continue\n                for message in part.get(\"messages\") or []:\n                    if not isinstance(message, AIMessage):\n                        continue\n                    full_text = str(message.text)\n                    if full_text and not streamed:\n                        yield full_text\n                    streamed = False\n",
+ "score": 1.0,
+ "house": null,
+ "skill_sha": "532659286653"
+}

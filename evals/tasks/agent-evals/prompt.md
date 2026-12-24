@@ -1,0 +1,3 @@
+Our travel agent lives in the `myapp` package (langchain 1.4.2, langgraph 1.2.11, langchain-core 1.6.3, Python 3.13, pytest with pytest-asyncio). It has no tests, and regressions have been reaching users: wrong searches, blank panels in the React app (which is served through ag-ui-langgraph 0.0.45), crashed conversations.
+
+Write `tests/test_agent.py`, one self-contained test file that runs on every push. It must be deterministic, make no network or model API calls, and need no API keys. It should fail whenever a change to `myapp` would break the agent's behaviour for users. There is no pytest config file, so mark async tests explicitly. Don't change `myapp`.

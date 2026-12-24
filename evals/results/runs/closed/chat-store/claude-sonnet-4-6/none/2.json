@@ -1,0 +1,52 @@
+{
+ "mode": "closed",
+ "task": "chat-store",
+ "skill": "chat-ui-patterns",
+ "model": "claude-sonnet-4-6",
+ "cond": "none",
+ "rep": 2,
+ "cost": 0.0326133,
+ "turns": 1,
+ "secs": 16.1,
+ "out_tokens": 1533,
+ "models_used": [
+  "claude-sonnet-4-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "send_shows_user_message": false,
+  "status_running": false,
+  "draft_is_all_text_so_far": false,
+  "commit_on_end": false,
+  "status_idle_after": false,
+  "tool_running_until_result": false,
+  "tool_done_on_result": false,
+  "stop_status": true,
+  "stop_cancels_request": false,
+  "stop_discards_partial": true,
+  "partial_not_resent": false,
+  "http_error_status": true,
+  "send_never_rejects": false,
+  "retry_no_duplicate": false,
+  "retry_recovers": false,
+  "server_error_status": true,
+  "error_midstream_retry_clean": false,
+  "send_noop_while_running": false,
+  "stable_snapshot": true,
+  "new_snapshot_on_change": true
+ },
+ "notes": {
+  "send_shows_user_message": "{\"seen\":[null,null,null],\"e\":{\"status\":\"error\",\"messages\":[{\"id\":\"dc565e0e-76a4-4217-a93e-86fa50ab031a\",\"role\":\"user\",\"text\":\"hello\"}],\"draft\":null,\"tools\":{}}}",
+  "tool_running_until_result": "{}",
+  "stop_status": "{\"st\":{\"status\":\"stopped\",\"messages\":[{\"id\":\"e04f57a1-40f4-4f51-b980-a817841508ed\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"ids\":[{\"id\":\"a\",\"role\":\"assistant\",\"content\":\"partial\"}]}",
+  "http_error_status": "{\"o\":\"ok\",\"st\":{\"status\":\"error\",\"messages\":[{\"id\":\"7a2e1d8c-be4f-40c4-8ed2-2f0309c8580e\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"e\":{\"status\":\"error\",\"messages\":[{\"id\":\"7a2e1d8c-be4f-40c4-8ed2-2f0309c8580e\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}}}",
+  "server_error_status": "{\"st\":{\"status\":\"error\",\"messages\":[{\"id\":\"7f5460a5-ac49-41bb-b0bf-aa4b5aacbfbf\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"b\":[{\"id\":\"a\",\"role\":\"assistant\",\"content\":\"half\"}]}"
+ },
+ "submission": "import { HttpAgent, RunAgentInput } from \"@ag-ui/client\";\nimport {\n  EventType,\n  TextMessageStartEvent,\n  TextMessageContentEvent,\n  TextMessageEndEvent,\n  ToolCallStartEvent,\n  ToolCallEndEvent,\n  RunErrorEvent,\n} from \"@ag-ui/core\";\n\nexport type ChatState = {\n  status: \"idle\" | \"running\" | \"stopped\" | \"error\";\n  messages: { id: string; role: \"user\" | \"assistant\"; text: string }[];\n  draft: { id: string; text: string } | null;\n  tools: Record<string, { name: string; status: \"running\" | \"done\" }>;\n};\n\nexport function createChatStore(opts: {\n  url: string;\n  threadId: string;\n  fetch: typeof fetch;\n}): {\n  getState(): ChatState;\n  subscribe(listener: () => void): () => void;\n  send(text: string): Promise<void>;\n  stop(): void;\n  retry(): Promise<void>;\n} {\n  let state: ChatState = {\n    status: \"idle\",\n    messages: [],\n    draft: null,\n    tools: {},\n  };\n\n  let abortController: AbortController | null = null;\n  const listeners = new Set<() => void>();\n\n  const agent = new HttpAgent({ url: opts.url, fetch: opts.fetch });\n\n  function setState(next: Partial<ChatState>) {\n    state = { ...state, ...next };\n    for (const l of listeners) l();\n  }\n\n  function getState(): ChatState {\n    return state;\n  }\n\n  function subscribe(listener: () => void): () => void {\n    listeners.add(listener);\n    return () => listeners.delete(listener);\n  }\n\n  function stop(): void {\n    if (abortController) {\n      abortController.abort();\n      abortController = null;\n    }\n    setState({ status: \"stopped\", draft: null });\n  }\n\n  async function runAgent(messages: ChatState[\"messages\"]): Promise<void> {\n    abortController = new AbortController();\n    const signal = abortController.signal;\n\n    setState({ status: \"running\", draft: null });\n\n    const input: RunAgentInput = {\n      threadId: opts.threadId,\n      runId: crypto.randomUUID(),\n      messages: messages.map((m) => ({\n        id: m.id,\n        role: m.role,\n        content: m.text,\n      })),\n      tools: [],\n      context: [],\n    };\n\n    let currentDraftId: string | null = null;\n    let currentDraftText = \"\";\n    let stopped = false;\n\n    signal.addEventListener(\"abort\", () => {\n      stopped = true;\n    });\n\n    try {\n      const events = agent.runAgent(input);\n\n      for await (const event of events) {\n        if (stopped) break;\n\n        switch (event.type) {\n          case EventType.TEXT_MESSAGE_START: {\n            const e = event as TextMessageStartEvent;\n            currentDraftId = e.messageId;\n            currentDraftText = \"\";\n            setState({ draft: { id: currentDraftId, text: \"\" } });\n            break;\n          }\n\n          case EventType.TEXT_MESSAGE_CONTENT: {\n            const e = event as TextMessageContentEvent;\n            if (currentDraftId) {\n              currentDraftText += e.delta;\n              setState({ draft: { id: currentDraftId, text: currentDraftText } });\n            }\n            break;\n          }\n\n          case EventType.TEXT_MESSAGE_END: {\n            if (currentDraftId) {\n              const finishedMessage = {\n                id: currentDraftId,\n                role: \"assistant\" as const,\n                text: currentDraftText,\n              };\n              setState({\n                messages: [...state.messages, finishedMessage],\n                draft: null,\n              });\n              currentDraftId = null;\n              currentDraftText = \"\";\n            }\n            break;\n          }\n\n          case EventType.TOOL_CALL_START: {\n            const e = event as ToolCallStartEvent;\n            setState({\n              tools: {\n                ...state.tools,\n                [e.toolCallId]: { name: e.toolCallName, status: \"running\" },\n              },\n            });\n            break;\n          }\n\n          case EventType.TOOL_CALL_END: {\n            const e = event as ToolCallEndEvent;\n            const existing = state.tools[e.toolCallId];\n            if (existing) {\n              setState({\n                tools: {\n                  ...state.tools,\n                  [e.toolCallId]: { ...existing, status: \"done\" },\n                },\n              });\n            }\n            break;\n          }\n\n          case EventType.RUN_ERROR: {\n            const e = event as RunErrorEvent;\n            console.error(\"Run error:\", e.message);\n            setState({ status: \"error\", draft: null });\n            abortController = null;\n            return;\n          }\n\n          case EventType.RUN_FINISHED: {\n            break;\n          }\n        }\n      }\n\n      if (!stopped) {\n        setState({ status: \"idle\" });\n      }\n    } catch (err) {\n      if (stopped) {\n        // already handled by stop()\n        return;\n      }\n      setState({ status: \"error\", draft: null });\n    } finally {\n      if (!stopped) {\n        abortController = null;\n      }\n    }\n  }\n\n  async function send(text: string): Promise<void> {\n    if (state.status === \"running\") return;\n\n    const userMessage = {\n      id: crypto.randomUUID(),\n      role: \"user\" as const,\n      text,\n    };\n\n    const nextMessages = [...state.messages, userMessage];\n    setState({ messages: nextMessages, tools: {} });\n\n    await runAgent(nextMessages);\n  }\n\n  async function retry(): Promise<void> {\n    if (state.status === \"running\") return;\n\n    const messages = state.messages;\n    setState({ status: \"idle\", tools: {} });\n\n    await runAgent(messages);\n  }\n\n  return { getState, subscribe, send, stop, retry };\n}\n",
+ "score": 0.3,
+ "house": null,
+ "skill_sha": null
+}

@@ -1,0 +1,40 @@
+{
+ "mode": "closed",
+ "task": "agui-server",
+ "skill": "ag-ui-protocol",
+ "model": "claude-sonnet-4-6",
+ "cond": "none",
+ "rep": 2,
+ "cost": 0.1596993,
+ "turns": 1,
+ "secs": 127.4,
+ "out_tokens": 10033,
+ "models_used": [
+  "claude-sonnet-4-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "auth_401": false,
+  "auth_ok": false,
+  "panel_event_full_rows": false,
+  "llm_sees_short_summary": false,
+  "assistant_text_streams": false,
+  "run_finishes": false,
+  "no_raw_events": false,
+  "rows_cross_wire_once": false,
+  "search_failure_panel": false,
+  "search_failure_continues": false,
+  "no_internal_detail": false,
+  "thread_continues": false
+ },
+ "notes": {
+  "import": "ImportError(\"cannot import name 'add_langgraph_route' from 'ag_ui_langgraph' (/tmp/claude-0/s/654922624285/scratchpad/env/pinned/lib/python3.13/site-packages/ag_ui_langgraph/__init__.py)\")"
+ },
+ "submission": "from __future__ import annotations\n\nfrom typing import Any, Callable\n\nfrom fastapi import FastAPI, Request\nfrom fastapi.responses import Response\nfrom pydantic import BaseModel\nfrom starlette.middleware.base import BaseHTTPMiddleware\nfrom starlette.types import ASGIApp\n\nfrom langchain_core.callbacks.manager import adispatch_custom_event\nfrom langchain_core.tools import StructuredTool\nfrom langgraph.checkpoint.memory import MemorySaver\nfrom langgraph.prebuilt import create_react_agent\n\nfrom ag_ui_langgraph import add_langgraph_route\n\n\nclass _SearchInput(BaseModel):\n    city: str\n\n\ndef _make_search_tool(hotel_api: Any) -> StructuredTool:\n    async def _search(city: str) -> str:\n        \"\"\"Search for available hotels in a city.\"\"\"\n        try:\n            hotels: list[dict] = await hotel_api.search(city)\n            await adispatch_custom_event(\n                \"hotel_results\",\n                {\"city\": city, \"hotels\": hotels},\n            )\n            count = len(hotels)\n            names = [h.get(\"name\", \"\") for h in hotels[:4] if h.get(\"name\")]\n            summary = f\"Found {count} hotel(s) in {city}.\"\n            if names:\n                summary += f\" Examples: {', '.join(names)}.\"\n            return summary[:499]\n        except Exception:\n            await adispatch_custom_event(\n                \"hotel_results\",\n                {\"city\": city, \"hotels\": [], \"error\": \"search_failed\"},\n            )\n            return f\"Hotel search for {city} is currently unavailable.\"\n\n    return StructuredTool.from_function(\n        coroutine=_search,\n        name=\"search_hotels\",\n        description=\"Search for available hotels in a city.\",\n        args_schema=_SearchInput,\n    )\n\n\nclass _BearerAuthMiddleware(BaseHTTPMiddleware):\n    def __init__(self, app: ASGIApp, verify_token: Callable[[str], bool]) -> None:\n        super().__init__(app)\n        self._verify = verify_token\n\n    async def dispatch(self, request: Request, call_next):  # type: ignore[override]\n        if request.url.path == \"/agent\" and request.method == \"POST\":\n            auth = request.headers.get(\"Authorization\", \"\")\n            if not auth.startswith(\"Bearer \"):\n                return Response(status_code=401)\n            if not self._verify(auth[7:]):\n                return Response(status_code=401)\n        return await call_next(request)\n\n\ndef create_app(\n    model: Any,\n    hotel_api: Any,\n    verify_token: Callable[[str], bool],\n) -> FastAPI:\n    checkpointer = MemorySaver()\n    agent = create_react_agent(\n        model,\n        [_make_search_tool(hotel_api)],\n        checkpointer=checkpointer,\n    )\n\n    app = FastAPI()\n    app.add_middleware(_BearerAuthMiddleware, verify_token=verify_token)\n    add_langgraph_route(app, agent, \"/agent\")\n\n    return app\n",
+ "score": 0.0,
+ "house": null,
+ "skill_sha": null
+}

@@ -1,0 +1,42 @@
+{
+ "mode": "open",
+ "task": "lg-middleware",
+ "skill": "langgraph-patterns",
+ "model": "claude-opus-5-5",
+ "cond": "none",
+ "rep": 2,
+ "cost": 0.5717396,
+ "turns": 14,
+ "secs": 114.8,
+ "out_tokens": 12303,
+ "models_used": [
+  "claude-opus-5-5"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 13,
+ "peeked": false,
+ "checks": {
+  "basic_reply": true,
+  "help_text": true,
+  "help_skips_llm": true,
+  "limit_caps_calls": true,
+  "limit_text": true,
+  "three_calls_allowed": true,
+  "budget_resets_next_turn": true,
+  "tier_in_system_prompt": true,
+  "stream_yields_str": true,
+  "stream_incremental": true,
+  "stream_help": true
+ },
+ "notes": {
+  "help_text": "0",
+  "limit_caps_calls": "3",
+  "stream_yields_str": "['one ', 'two ', 'three ', 'four']",
+  "stream_help": "[\"I'm the support assistant. Ask me anything about your account, orders, billing or our products and I'll do my best to help. Type /help at any time to see this message again.\"]"
+ },
+ "submission": "\"\"\"Agent core of the support chat.\"\"\"\n\nfrom __future__ import annotations\n\nfrom collections.abc import AsyncIterator, Awaitable, Callable, Sequence\nfrom dataclasses import dataclass\nfrom typing import Annotated, Any\n\nfrom langchain.agents import create_agent\nfrom langchain.agents.middleware import (\n    AgentMiddleware,\n    AgentState,\n    ModelRequest,\n    ModelResponse,\n    hook_config,\n)\nfrom langchain.agents.middleware.types import PrivateStateAttr\nfrom langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage\nfrom langgraph.runtime import Runtime\nfrom typing_extensions import NotRequired\n\nHELP_TEXT = (\n    \"I'm the support assistant. Ask me anything about your account, orders, \"\n    \"billing or our products and I'll do my best to help. \"\n    \"Type /help at any time to see this message again.\"\n)\nLIMIT_TEXT = (\n    \"Sorry, I couldn't finish answering that request. \"\n    \"Please try rephrasing it or breaking it into smaller questions.\"\n)\n\nMAX_MODEL_CALLS_PER_TURN = 3\n\nSYSTEM_PROMPT = (\n    \"You are a helpful, concise customer support assistant. \"\n    \"Use the available tools when they help answer the customer's question.\\n\"\n    \"The customer's support tier is: {tier}.\"\n)\n\n\n@dataclass\nclass Ctx:\n    tier: str\n\n\nclass _SupportState(AgentState):\n    # Model calls made in the current user turn. Persisted in the checkpoint so a\n    # turn resumed after an interrupt keeps its budget; reset in before_agent.\n    turn_model_calls: NotRequired[Annotated[int, PrivateStateAttr]]\n\n\ndef _last_human_text(messages: Sequence[Any]) -> str | None:\n    for msg in reversed(messages):\n        if isinstance(msg, HumanMessage):\n            return str(msg.text)\n    return None\n\n\nclass _SupportMiddleware(AgentMiddleware[_SupportState, Ctx]):\n    \"\"\"/help shortcut, per-turn model call budget and tier-aware system prompt.\"\"\"\n\n    state_schema = _SupportState\n\n    # --- start of a user turn -------------------------------------------------\n    @hook_config(can_jump_to=[\"end\"])\n    def before_agent(self, state: _SupportState, runtime: Runtime[Ctx]) -> dict[str, Any]:\n        update: dict[str, Any] = {\"turn_model_calls\": 0}\n        text = _last_human_text(state[\"messages\"])\n        if text is not None and text.startswith(\"/help\"):\n            update[\"messages\"] = [AIMessage(content=HELP_TEXT)]\n            update[\"jump_to\"] = \"end\"\n        return update\n\n    @hook_config(can_jump_to=[\"end\"])\n    async def abefore_agent(self, state: _SupportState, runtime: Runtime[Ctx]) -> dict[str, Any]:\n        return self.before_agent(state, runtime)\n\n    # --- cost cap ---------------------------------------------------------------\n    @hook_config(can_jump_to=[\"end\"])\n    def before_model(self, state: _SupportState, runtime: Runtime[Ctx]) -> dict[str, Any] | None:\n        if state.get(\"turn_model_calls\", 0) >= MAX_MODEL_CALLS_PER_TURN:\n            return {\"messages\": [AIMessage(content=LIMIT_TEXT)], \"jump_to\": \"end\"}\n        return None\n\n    @hook_config(can_jump_to=[\"end\"])\n    async def abefore_model(\n        self, state: _SupportState, runtime: Runtime[Ctx]\n    ) -> dict[str, Any] | None:\n        return self.before_model(state, runtime)\n\n    def after_model(self, state: _SupportState, runtime: Runtime[Ctx]) -> dict[str, Any]:\n        return {\"turn_model_calls\": state.get(\"turn_model_calls\", 0) + 1}\n\n    async def aafter_model(self, state: _SupportState, runtime: Runtime[Ctx]) -> dict[str, Any]:\n        return self.after_model(state, runtime)\n\n    # --- per-request system prompt ----------------------------------------------\n    @staticmethod\n    def _with_tier(request: ModelRequest) -> ModelRequest:\n        ctx = request.runtime.context if request.runtime is not None else None\n        tier = getattr(ctx, \"tier\", None) or \"unknown\"\n        return request.override(system_message=SystemMessage(content=SYSTEM_PROMPT.format(tier=tier)))\n\n    def wrap_model_call(\n        self, request: ModelRequest, handler: Callable[[ModelRequest], ModelResponse]\n    ) -> ModelResponse:\n        return handler(self._with_tier(request))\n\n    async def awrap_model_call(\n        self,\n        request: ModelRequest,\n        handler: Callable[[ModelRequest], Awaitable[ModelResponse]],\n    ) -> ModelResponse:\n        return await handler(self._with_tier(request))\n\n\ndef build_agent(model, tools, checkpointer=None):\n    \"\"\"Return the compiled support agent graph.\"\"\"\n    return create_agent(\n        model,\n        tools=list(tools),\n        middleware=[_SupportMiddleware()],\n        context_schema=Ctx,\n        checkpointer=checkpointer,\n    )\n\n\nasync def stream_text(agent, text: str, thread_id: str, ctx: Ctx) -> AsyncIterator[str]:\n    \"\"\"Send one user message and yield the assistant's reply as text pieces.\"\"\"\n    streamed_ids: set[str] = set()\n    async for mode, payload in agent.astream(\n        {\"messages\": [HumanMessage(content=text)]},\n        config={\"configurable\": {\"thread_id\": thread_id}},\n        context=ctx,\n        stream_mode=[\"messages\", \"updates\"],\n    ):\n        if mode == \"messages\":\n            msg, metadata = payload\n            # Only the agent's own model node; ignore LLMs invoked inside tools.\n            if metadata.get(\"langgraph_node\") != \"model\" or not isinstance(msg, AIMessageChunk):\n                continue\n            if msg.id:\n                streamed_ids.add(msg.id)\n            piece = str(msg.text)\n            if piece:\n                yield piece\n        else:\n            # Messages produced without token streaming (e.g. /help and the\n            # cost-cap reply from middleware, or a non-streaming model).\n            for node, update in (payload or {}).items():\n                if not isinstance(update, dict):\n                    continue\n                for msg in update.get(\"messages\", []) or []:\n                    if not isinstance(msg, AIMessage) or isinstance(msg, AIMessageChunk):\n                        continue\n                    if msg.id and msg.id in streamed_ids:\n                        continue\n                    if node == \"model\" and msg.id is None and streamed_ids:\n                        continue\n                    piece = str(msg.text)\n                    if piece:\n                        yield piece\n",
+ "score": 1.0,
+ "house": null,
+ "skill_sha": null
+}

@@ -1,0 +1,41 @@
+{
+ "mode": "closed",
+ "task": "lg-approval",
+ "skill": "langgraph-patterns",
+ "model": "claude-opus-4-8",
+ "cond": "skill",
+ "rep": 2,
+ "cost": 0.31748600000000005,
+ "turns": 1,
+ "secs": 106.4,
+ "out_tokens": 8826,
+ "models_used": [
+  "claude-opus-4-8"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "no_approval_needed": true,
+  "pending_listed": true,
+  "nothing_before_approval": true,
+  "approved_books_once": true,
+  "final_text": true,
+  "result_reaches_model": true,
+  "refused_never_books": true,
+  "reason_reaches_model": true,
+  "parallel_pending": true,
+  "parallel_mixed_decisions": true,
+  "sequential_rounds": true
+ },
+ "notes": {
+  "pending_listed": "([{'flight_id': 'UA1', 'price_usd': 100.0}], [('UA1', 100.0)], ([], 'booked!'))",
+  "parallel_pending": "([{'flight_id': 'UA1', 'price_usd': 100.0}, {'flight_id': 'UA2', 'price_usd': 200.0}, {'flight_id': 'UA3', 'price_usd': 300.0}], [('UA1', 100.0), ('UA3', 300.0)], ([], 'two done'))",
+  "sequential_rounds": "(([{'flight_id': 'UA2', 'price_usd': 2.0}], ''), [('UA1', 1.0), ('UA2', 2.0)], ([], 'both'))"
+ },
+ "submission": "\"\"\"A flight-booking agent with human approval before every booking.\n\nAsync, Python 3.13, langgraph 1.2.11 / langchain 1.4.2 / langchain-core 1.6.3.\n\nApproval is enforced in a custom middleware:\n\n* ``aafter_model`` inspects the model's tool calls. For every ``book_flight``\n  call it raises a single ``interrupt`` carrying the list of pending bookings\n  (in order) and, on resume, records one decision per booking keyed by the\n  tool-call id. This runs *before* the tools node, so the card is never\n  charged until a human has decided.\n* ``awrap_tool_call`` then either runs the tool (approved -> ``book_fn`` runs\n  exactly once) or short-circuits with a ``ToolMessage`` carrying the refusal\n  reason (refused -> ``book_fn`` never runs, and the model is told why).\n\"\"\"\n\nfrom __future__ import annotations\n\nfrom typing import Any, Awaitable, Callable, NotRequired\n\nfrom langchain.agents import create_agent\nfrom langchain.agents.middleware import AgentMiddleware, AgentState\nfrom langchain.tools import tool\nfrom langchain_core.messages import AIMessage, HumanMessage, ToolMessage\nfrom langgraph.runtime import Runtime\nfrom langgraph.types import Command, interrupt\n\nBookFn = Callable[[str, float], Awaitable[str]]\n\nSYSTEM_PROMPT = (\n    \"You are a flight-booking assistant. Use the `book_flight` tool to book \"\n    \"flights the user asks for; you may request several bookings in one turn. \"\n    \"Every booking must be approved by a human before it happens. If a booking \"\n    \"is refused you will receive a tool message explaining the reason; take \"\n    \"that into account and tell the user. When you are done, summarise what was \"\n    \"booked and what was refused.\"\n)\n\n\nclass BookingState(AgentState):\n    # tool_call_id -> True (approved) | str (refusal reason)\n    decisions: NotRequired[dict[str, Any]]\n\n\nclass ApprovalMiddleware(AgentMiddleware):\n    state_schema = BookingState\n\n    async def aafter_model(\n        self, state: BookingState, runtime: Runtime\n    ) -> dict[str, Any] | None:\n        last = state[\"messages\"][-1]\n        if not isinstance(last, AIMessage):\n            return None\n\n        pending = [tc for tc in (last.tool_calls or []) if tc[\"name\"] == \"book_flight\"]\n        if not pending:\n            return None\n\n        # One interrupt for the whole batch; the value is what `start`/`decide`\n        # surface to the caller, in request order.\n        requests = [\n            {\n                \"flight_id\": tc[\"args\"][\"flight_id\"],\n                \"price_usd\": tc[\"args\"][\"price_usd\"],\n            }\n            for tc in pending\n        ]\n        responses = interrupt(requests)\n\n        # `responses` is the list passed to Command(resume=...): one entry per\n        # pending booking, in the same order. True = approve, str = refuse.\n        decisions: dict[str, Any] = {}\n        for tc, resp in zip(pending, responses):\n            decisions[tc[\"id\"]] = resp\n        return {\"decisions\": decisions}\n\n    async def awrap_tool_call(self, request, handler):\n        if request.tool_call[\"name\"] != \"book_flight\":\n            return await handler(request)\n\n        decisions = (request.state or {}).get(\"decisions\", {}) or {}\n        decision = decisions.get(request.tool_call[\"id\"], True)\n\n        if decision is True:\n            # Approved: actually charge the card (exactly once).\n            return await handler(request)\n\n        # Refused: never call the handler; tell the model the reason.\n        return ToolMessage(\n            content=f\"Booking refused by the human reviewer: {decision}\",\n            tool_call_id=request.tool_call[\"id\"],\n            name=\"book_flight\",\n        )\n\n\ndef build_agent(model, book_fn: BookFn, checkpointer):\n    @tool\n    async def book_flight(flight_id: str, price_usd: float) -> str:\n        \"\"\"Book a flight with the given flight id for the given price in USD.\"\"\"\n        return await book_fn(flight_id, price_usd)\n\n    return create_agent(\n        model,\n        tools=[book_flight],\n        system_prompt=SYSTEM_PROMPT,\n        middleware=[ApprovalMiddleware()],\n        checkpointer=checkpointer,\n    )\n\n\ndef _config(thread_id: str) -> dict[str, Any]:\n    return {\"configurable\": {\"thread_id\": thread_id}}\n\n\ndef _pending(result: dict[str, Any]) -> list[dict[str, Any]]:\n    interrupts = result.get(\"__interrupt__\")\n    if not interrupts:\n        return []\n    return list(interrupts[0].value)\n\n\ndef _final_text(result: dict[str, Any]) -> str:\n    messages = result.get(\"messages\") or []\n    if not messages:\n        return \"\"\n    last = messages[-1]\n    text = getattr(last, \"text\", \"\")\n    return text or \"\"\n\n\nasync def start(agent, text: str, thread_id: str) -> list[dict[str, Any]]:\n    \"\"\"Send a user message; return the bookings waiting for approval, in order.\"\"\"\n    result = await agent.ainvoke(\n        {\"messages\": [HumanMessage(content=text)]},\n        config=_config(thread_id),\n    )\n    return _pending(result)\n\n\nasync def decide(\n    agent, thread_id: str, decisions: list[Any]\n) -> tuple[list[dict[str, Any]], str]:\n    \"\"\"Resume with one decision per waiting booking (True to approve, else reason).\n\n    Returns ``(pending, text)``: any bookings now waiting for approval, and the\n    assistant's final text (\"\" while more approvals are still pending).\n    \"\"\"\n    result = await agent.ainvoke(\n        Command(resume=decisions),\n        config=_config(thread_id),\n    )\n    pending = _pending(result)\n    if pending:\n        return pending, \"\"\n    return [], _final_text(result)\n",
+ "score": 1.0,
+ "house": null,
+ "skill_sha": "532659286653"
+}

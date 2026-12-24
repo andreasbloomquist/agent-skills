@@ -1,0 +1,1 @@
+{"model": "claude-opus-5-5", "id": "ev2", "rep": 0, "want": ["agent-evals"], "got": ["agent-evals"], "ok": true, "cost": 0.09939980000000001, "skill_sha": "a96f27114716"}

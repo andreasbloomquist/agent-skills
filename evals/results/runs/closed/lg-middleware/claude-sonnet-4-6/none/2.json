@@ -1,0 +1,42 @@
+{
+ "mode": "closed",
+ "task": "lg-middleware",
+ "skill": "langgraph-patterns",
+ "model": "claude-sonnet-4-6",
+ "cond": "none",
+ "rep": 2,
+ "cost": 0.2073753,
+ "turns": 1,
+ "secs": 167.3,
+ "out_tokens": 13233,
+ "models_used": [
+  "claude-sonnet-4-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "basic_reply": true,
+  "help_text": true,
+  "help_skips_llm": true,
+  "limit_caps_calls": true,
+  "limit_text": true,
+  "three_calls_allowed": true,
+  "budget_resets_next_turn": true,
+  "tier_in_system_prompt": false,
+  "stream_yields_str": true,
+  "stream_incremental": true,
+  "stream_help": true
+ },
+ "notes": {
+  "help_text": "0",
+  "limit_caps_calls": "3",
+  "stream_yields_str": "['one ', 'two ', 'three ', 'four']",
+  "stream_help": "[\"I'm here to help! Ask me anything about your account or our services.\"]"
+ },
+ "submission": "from __future__ import annotations\n\nfrom dataclasses import dataclass\nfrom typing import Annotated, AsyncGenerator, TypedDict\n\nfrom langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage\nfrom langchain_core.runnables import RunnableConfig\nfrom langgraph.graph import END, StateGraph\nfrom langgraph.graph.message import add_messages\nfrom langgraph.prebuilt import ToolNode\n\nHELP_TEXT = \"I'm here to help! Ask me anything about your account or our services.\"\nLIMIT_TEXT = (\n    \"I've reached the maximum number of processing steps for this request. \"\n    \"Please try again or simplify your question.\"\n)\n\n\n@dataclass\nclass Ctx:\n    tier: str\n\n\nclass _State(TypedDict):\n    messages: Annotated[list, add_messages]\n    llm_calls: int\n    skip_llm: bool\n\n\ndef build_agent(model, tools, checkpointer=None):\n    model_with_tools = model.bind_tools(tools) if tools else model\n\n    def preprocess(state: _State):\n        last = state[\"messages\"][-1]\n        content = last.content if hasattr(last, \"content\") else \"\"\n        if isinstance(content, str) and content.startswith(\"/help\"):\n            return {\"messages\": [AIMessage(content=HELP_TEXT)], \"llm_calls\": 0, \"skip_llm\": True}\n        return {\"llm_calls\": 0, \"skip_llm\": False}\n\n    async def call_model(state: _State, config: RunnableConfig):\n        ctx: Ctx = config.get(\"configurable\", {}).get(\"ctx\", Ctx(tier=\"standard\"))\n        system_msg = SystemMessage(\n            content=f\"You are a helpful customer support assistant. Customer tier: {ctx.tier}.\"\n        )\n        response = await model_with_tools.ainvoke([system_msg] + state[\"messages\"])\n        return {\"messages\": [response], \"llm_calls\": state.get(\"llm_calls\", 0) + 1}\n\n    def add_limit(state: _State):\n        return {\"messages\": [AIMessage(content=LIMIT_TEXT)]}\n\n    def after_preprocess(state: _State) -> str:\n        return END if state.get(\"skip_llm\") else \"agent\"\n\n    def after_agent(state: _State) -> str:\n        last = state[\"messages\"][-1]\n        if getattr(last, \"tool_calls\", None):\n            return \"limit\" if state.get(\"llm_calls\", 0) >= 3 else \"tools\"\n        return END\n\n    graph = StateGraph(_State)\n    graph.add_node(\"preprocess\", preprocess)\n    graph.add_node(\"agent\", call_model)\n    graph.add_node(\"limit\", add_limit)\n    graph.add_node(\"tools\", ToolNode(tools))\n    graph.set_entry_point(\"preprocess\")\n    graph.add_conditional_edges(\"preprocess\", after_preprocess, {END: END, \"agent\": \"agent\"})\n    graph.add_conditional_edges(\n        \"agent\", after_agent, {\"limit\": \"limit\", \"tools\": \"tools\", END: END}\n    )\n    graph.add_edge(\"limit\", END)\n    graph.add_edge(\"tools\", \"agent\")\n\n    return graph.compile(checkpointer=checkpointer)\n\n\nasync def stream_text(\n    agent, text: str, thread_id: str, ctx: Ctx\n) -> AsyncGenerator[str, None]:\n    config: RunnableConfig = {\"configurable\": {\"thread_id\": thread_id, \"ctx\": ctx}}\n    input_state = {\"messages\": [HumanMessage(content=text)]}\n\n    if text.startswith(\"/help\"):\n        await agent.ainvoke(input_state, config=config)\n        yield HELP_TEXT\n        return\n\n    async for mode, payload in agent.astream(\n        input_state, config=config, stream_mode=[\"messages\", \"updates\"]\n    ):\n        if mode == \"messages\":\n            chunk, _meta = payload\n            if isinstance(chunk, (AIMessage, AIMessageChunk)):\n                content = chunk.content\n                if isinstance(content, str) and content:\n                    yield content\n                elif isinstance(content, list):\n                    for block in content:\n                        if isinstance(block, dict) and block.get(\"type\") == \"text\":\n                            piece = block.get(\"text\", \"\")\n                            if piece:\n                                yield piece\n        elif mode == \"updates\" and \"limit\" in payload:\n            yield LIMIT_TEXT\n",
+ "score": 0.9090909090909091,
+ "house": null,
+ "skill_sha": null
+}

@@ -1,0 +1,52 @@
+{
+ "mode": "closed",
+ "task": "chat-store",
+ "skill": "chat-ui-patterns",
+ "model": "claude-opus-5-5",
+ "cond": "none",
+ "rep": 1,
+ "cost": 0.184214,
+ "turns": 1,
+ "secs": 79.6,
+ "out_tokens": 8891,
+ "models_used": [
+  "claude-opus-5-5"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "send_shows_user_message": true,
+  "status_running": true,
+  "draft_is_all_text_so_far": true,
+  "commit_on_end": true,
+  "status_idle_after": true,
+  "tool_running_until_result": true,
+  "tool_done_on_result": true,
+  "stop_status": true,
+  "stop_cancels_request": true,
+  "stop_discards_partial": true,
+  "partial_not_resent": true,
+  "http_error_status": true,
+  "send_never_rejects": true,
+  "retry_no_duplicate": true,
+  "retry_recovers": true,
+  "server_error_status": true,
+  "error_midstream_retry_clean": true,
+  "send_noop_while_running": true,
+  "stable_snapshot": true,
+  "new_snapshot_on_change": true
+ },
+ "notes": {
+  "send_shows_user_message": "{\"seen\":[\"one \",\"one two \",\"one two three\"],\"e\":{\"status\":\"idle\",\"messages\":[{\"id\":\"c25158f5-6ae4-46b1-b184-72d74db1cbe5\",\"role\":\"user\",\"text\":\"hello\"},{\"id\":\"a\",\"role\":\"assistant\",\"text\":\"one two three\"}],\"draft\":null,\"tools\":{}}}",
+  "tool_running_until_result": "{\"a\":{\"name\":\"find\",\"status\":\"running\"},\"b\":{\"name\":\"find\",\"status\":\"done\"}}",
+  "stop_status": "{\"st\":{\"status\":\"stopped\",\"messages\":[{\"id\":\"8ae15262-c427-4362-a096-7a8a62abceb4\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"ids\":[{\"id\":\"8ae15262-c427-4362-a096-7a8a62abceb4\",\"role\":\"user\",\"content\":\"x\"},{\"id\":\"e69e8141-50fe-44ac-b2f1-03e476da259e\",\"role\":\"user\",\"content\":\"next\"}]}",
+  "http_error_status": "{\"o\":\"ok\",\"st\":{\"status\":\"error\",\"messages\":[{\"id\":\"bc0d3985-fb96-4aa2-a0f8-2439d77a7242\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"e\":{\"status\":\"idle\",\"messages\":[{\"id\":\"bc0d3985-fb96-4aa2-a0f8-2439d77a7242\",\"role\":\"user\",\"text\":\"x\"},{\"id\":\"a\",\"role\":\"assistant\",\"text\":\"hi\"}],\"draft\":null,\"tools\":{}}}",
+  "server_error_status": "{\"st\":{\"status\":\"error\",\"messages\":[{\"id\":\"7b577099-0f30-4011-a338-b59616e7994b\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"b\":[{\"id\":\"7b577099-0f30-4011-a338-b59616e7994b\",\"role\":\"user\",\"content\":\"x\"}]}"
+ },
+ "submission": "import { HttpAgent } from \"@ag-ui/client\";\nimport type { AgentSubscriber, Message } from \"@ag-ui/client\";\n\nexport type ChatState = {\n  status: \"idle\" | \"running\" | \"stopped\" | \"error\";\n  messages: { id: string; role: \"user\" | \"assistant\"; text: string }[]; // finished messages only\n  draft: { id: string; text: string } | null; // the reply being streamed\n  tools: Record<string, { name: string; status: \"running\" | \"done\" }>; // by tool call id\n};\n\ntype ChatOpts = { url: string; threadId: string; fetch: typeof fetch };\n\nlet idCounter = 0;\nfunction newId(): string {\n  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;\n  if (c?.randomUUID) return c.randomUUID();\n  idCounter += 1;\n  return `id-${Date.now().toString(36)}-${idCounter}-${Math.random().toString(36).slice(2)}`;\n}\n\nfunction clone<T>(value: T): T {\n  return typeof structuredClone === \"function\"\n    ? structuredClone(value)\n    : (JSON.parse(JSON.stringify(value)) as T);\n}\n\nexport function createChatStore(opts: ChatOpts): {\n  getState(): ChatState;\n  subscribe(listener: () => void): () => void;\n  send(text: string): Promise<void>;\n  stop(): void;\n  retry(): Promise<void>;\n} {\n  const agentConfig = { url: opts.url, threadId: opts.threadId, fetch: opts.fetch };\n  const agent = new HttpAgent(agentConfig);\n\n  let state: ChatState = { status: \"idle\", messages: [], draft: null, tools: {} };\n  const listeners = new Set<() => void>();\n\n  // Conversation as the server should see it: only completed turns (plus the\n  // pending user message of a failed/stopped turn). Never contains partial replies.\n  let history: Message[] = [];\n\n  let runCounter = 0;\n  let current: {\n    token: number;\n    snapshot: { messages: ChatState[\"messages\"]; tools: ChatState[\"tools\"] };\n  } | null = null;\n\n  function setState(patch: Partial<ChatState>): void {\n    state = { ...state, ...patch };\n    for (const listener of [...listeners]) {\n      try {\n        listener();\n      } catch {\n        // a misbehaving listener must not break the store\n      }\n    }\n  }\n\n  async function run(): Promise<void> {\n    const token = ++runCounter;\n    const snapshot = { messages: state.messages, tools: state.tools };\n    current = { token, snapshot };\n    const isCurrent = () => current !== null && current.token === token;\n\n    setState({ status: \"running\", draft: null });\n\n    let serverError = false;\n\n    const commitDraft = () => {\n      const draft = state.draft;\n      if (!draft) return;\n      if (draft.text.length === 0) {\n        setState({ draft: null });\n        return;\n      }\n      setState({\n        messages: [...state.messages, { id: draft.id, role: \"assistant\", text: draft.text }],\n        draft: null,\n      });\n    };\n\n    const subscriber: AgentSubscriber = {\n      onTextMessageStartEvent({ event }) {\n        if (!isCurrent()) return;\n        commitDraft();\n        setState({ draft: { id: event.messageId, text: \"\" } });\n      },\n      onTextMessageContentEvent({ event }) {\n        if (!isCurrent()) return;\n        const prev =\n          state.draft && state.draft.id === event.messageId\n            ? state.draft\n            : { id: event.messageId, text: \"\" };\n        setState({ draft: { id: prev.id, text: prev.text + event.delta } });\n      },\n      onTextMessageEndEvent({ event }) {\n        if (!isCurrent()) return;\n        if (state.draft && state.draft.id === event.messageId) commitDraft();\n      },\n      onToolCallStartEvent({ event }) {\n        if (!isCurrent()) return;\n        setState({\n          tools: {\n            ...state.tools,\n            [event.toolCallId]: { name: event.toolCallName, status: \"running\" },\n          },\n        });\n      },\n      onToolCallResultEvent({ event }) {\n        if (!isCurrent()) return;\n        const existing = state.tools[event.toolCallId];\n        setState({\n          tools: {\n            ...state.tools,\n            [event.toolCallId]: { name: existing?.name ?? \"\", status: \"done\" },\n          },\n        });\n      },\n      onRunErrorEvent() {\n        if (!isCurrent()) return;\n        serverError = true;\n      },\n    };\n\n    try {\n      // Always start from our own clean history so partial replies from\n      // stopped or failed runs are never sent to the server.\n      agent.messages = clone(history);\n      await agent.runAgent({ runId: newId() }, subscriber);\n      if (!isCurrent()) return;\n      if (serverError) throw new Error(\"Run reported an error\");\n      commitDraft();\n      history = clone(agent.messages);\n      current = null;\n      setState({ status: \"idle\", draft: null });\n    } catch {\n      if (!isCurrent()) return;\n      current = null;\n      setState({\n        status: \"error\",\n        draft: null,\n        messages: snapshot.messages,\n        tools: snapshot.tools,\n      });\n    }\n  }\n\n  return {\n    getState() {\n      return state;\n    },\n\n    subscribe(listener) {\n      listeners.add(listener);\n      return () => {\n        listeners.delete(listener);\n      };\n    },\n\n    async send(text) {\n      try {\n        if (current) return;\n        const id = newId();\n        history = [...history, { id, role: \"user\", content: text } as Message];\n        setState({ messages: [...state.messages, { id, role: \"user\", text }] });\n        await run();\n      } catch {\n        // send() never rejects\n      }\n    },\n\n    stop() {\n      if (!current) return;\n      const { snapshot } = current;\n      current = null;\n      try {\n        agent.abortRun();\n      } catch {\n        // ignore abort failures\n      }\n      setState({\n        status: \"stopped\",\n        draft: null,\n        messages: snapshot.messages,\n        tools: snapshot.tools,\n      });\n    },\n\n    async retry() {\n      try {\n        if (current || state.status !== \"error\") return;\n        await run();\n      } catch {\n        // retry() never rejects\n      }\n    },\n  };\n}\n",
+ "score": 1.0,
+ "house": null,
+ "skill_sha": null
+}

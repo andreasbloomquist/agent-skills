@@ -1,0 +1,41 @@
+{
+ "mode": "closed",
+ "task": "lg-approval",
+ "skill": "langgraph-patterns",
+ "model": "claude-opus-5-5",
+ "cond": "skill",
+ "rep": 1,
+ "cost": 0.0708824,
+ "turns": 1,
+ "secs": 26.9,
+ "out_tokens": 3146,
+ "models_used": [
+  "claude-opus-5-5"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "no_approval_needed": true,
+  "pending_listed": true,
+  "nothing_before_approval": true,
+  "approved_books_once": true,
+  "final_text": true,
+  "result_reaches_model": true,
+  "refused_never_books": true,
+  "reason_reaches_model": true,
+  "parallel_pending": true,
+  "parallel_mixed_decisions": true,
+  "sequential_rounds": true
+ },
+ "notes": {
+  "pending_listed": "([{'flight_id': 'UA1', 'price_usd': 100.0}], [('UA1', 100.0)], ([], 'booked!'))",
+  "parallel_pending": "([{'flight_id': 'UA1', 'price_usd': 100.0}, {'flight_id': 'UA2', 'price_usd': 200.0}, {'flight_id': 'UA3', 'price_usd': 300.0}], [('UA3', 300.0), ('UA1', 100.0)], ([], 'two done'))",
+  "sequential_rounds": "(([{'flight_id': 'UA2', 'price_usd': 2.0}], ''), [('UA1', 1.0), ('UA2', 2.0)], ([], 'both'))"
+ },
+ "submission": "\"\"\"Flight-booking agent where a human approves every booking before it happens.\n\nApproval is handled by ``HumanInTheLoopMiddleware``. It runs after the model and\nbefore any tool call. When the model asks for one or more ``book_flight`` calls,\nthe run pauses with a single interrupt listing every requested booking in order.\n\nOn resume:\n\n* approved calls go to the tool node, so ``book_fn`` runs exactly once each;\n* refused calls never reach the tool node. The model instead gets an error\n  ``ToolMessage`` carrying the human's reason.\n\"\"\"\n\nfrom __future__ import annotations\n\nfrom typing import Any, Awaitable, Callable, Sequence\n\nfrom langchain.agents import create_agent\nfrom langchain.agents.middleware import HumanInTheLoopMiddleware\nfrom langchain.tools import tool\nfrom langchain_core.messages import AIMessage, HumanMessage\nfrom langgraph.types import Command\n\nBookFn = Callable[[str, float], Awaitable[str]]\n\n_TOOL_NAME = \"book_flight\"\n\n_SYSTEM_PROMPT = (\n    \"You are a flight-booking assistant. Use the book_flight tool to book flights. \"\n    \"Every booking is reviewed by a human before it is charged. If a booking is \"\n    \"refused, the tool result will contain the reviewer's reason: do not retry the \"\n    \"same booking unchanged, acknowledge the reason, and tell the user what happened.\"\n)\n\n\ndef build_agent(model: Any, book_fn: BookFn, checkpointer: Any):\n    \"\"\"Return the compiled agent graph with a human-approved ``book_flight`` tool.\"\"\"\n\n    @tool(_TOOL_NAME)\n    async def book_flight(flight_id: str, price_usd: float) -> str:\n        \"\"\"Book (and charge the card for) the flight with the given id at the given price in USD.\"\"\"\n        return await book_fn(flight_id, price_usd)\n\n    hitl = HumanInTheLoopMiddleware(\n        interrupt_on={\n            _TOOL_NAME: {\n                \"allowed_decisions\": [\"approve\", \"reject\"],\n                \"description\": \"Booking requires human approval\",\n            }\n        },\n    )\n\n    return create_agent(\n        model,\n        [book_flight],\n        system_prompt=_SYSTEM_PROMPT,\n        middleware=[hitl],\n        checkpointer=checkpointer,\n    )\n\n\ndef _config(thread_id: str) -> dict[str, Any]:\n    return {\"configurable\": {\"thread_id\": thread_id}}\n\n\ndef _pending_from_result(result: dict[str, Any]) -> list[dict[str, Any]]:\n    \"\"\"Extract the bookings waiting for approval, in order, from an invoke result.\"\"\"\n    pending: list[dict[str, Any]] = []\n    for intr in result.get(\"__interrupt__\", None) or ():\n        value = getattr(intr, \"value\", intr)\n        if not isinstance(value, dict):\n            continue\n        for action in value.get(\"action_requests\", ()):\n            if action.get(\"name\") != _TOOL_NAME:\n                continue\n            args = action.get(\"args\") or {}\n            price = args.get(\"price_usd\")\n            try:\n                price = float(price)\n            except (TypeError, ValueError):\n                pass\n            pending.append({\"flight_id\": args.get(\"flight_id\"), \"price_usd\": price})\n    return pending\n\n\ndef _final_text(result: dict[str, Any]) -> str:\n    for msg in reversed(result.get(\"messages\", [])):\n        if isinstance(msg, AIMessage):\n            return msg.text\n    return \"\"\n\n\nasync def start(agent, text: str, thread_id: str) -> list[dict[str, Any]]:\n    \"\"\"Send a user message; return bookings awaiting approval (``[]`` if none).\"\"\"\n    result = await agent.ainvoke(\n        {\"messages\": [HumanMessage(content=text)]},\n        config=_config(thread_id),\n    )\n    return _pending_from_result(result)\n\n\nasync def decide(\n    agent, thread_id: str, decisions: Sequence[bool | str]\n) -> tuple[list[dict[str, Any]], str]:\n    \"\"\"Resume with one decision per pending booking (``True`` = approve, str = refusal reason).\n\n    Returns ``(pending, text)``. ``pending`` lists any further bookings now\n    waiting for approval. ``text`` is the assistant's final reply, or ``\"\"``\n    while approvals are still pending.\n    \"\"\"\n    config = _config(thread_id)\n\n    snapshot = await agent.aget_state(config)\n    expected: list[dict[str, Any]] = []\n    for intr in getattr(snapshot, \"interrupts\", ()) or ():\n        expected.extend(_pending_from_result({\"__interrupt__\": [intr]}))\n    if not expected:\n        raise ValueError(f\"No bookings are awaiting approval on thread {thread_id!r}\")\n    if len(decisions) != len(expected):\n        raise ValueError(\n            f\"Expected {len(expected)} decision(s), got {len(decisions)}\"\n        )\n\n    hitl_decisions: list[dict[str, Any]] = []\n    for booking, d in zip(expected, decisions):\n        if d is True:\n            hitl_decisions.append({\"type\": \"approve\"})\n        elif isinstance(d, str):\n            reason = d.strip() or \"no reason given\"\n            hitl_decisions.append(\n                {\n                    \"type\": \"reject\",\n                    \"message\": (\n                        f\"Booking of flight {booking['flight_id']} at \"\n                        f\"${booking['price_usd']} was refused by the human reviewer \"\n                        f\"and was NOT booked or charged. Reason: {reason}\"\n                    ),\n                }\n            )\n        else:\n            raise TypeError(\n                \"Each decision must be True (approve) or a str (refusal reason), \"\n                f\"got {d!r}\"\n            )\n\n    result = await agent.ainvoke(\n        Command(resume={\"decisions\": hitl_decisions}),\n        config=config,\n    )\n\n    pending = _pending_from_result(result)\n    if pending:\n        return pending, \"\"\n    return [], _final_text(result)\n",
+ "score": 1.0,
+ "house": null,
+ "skill_sha": "532659286653"
+}

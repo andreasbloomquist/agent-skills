@@ -1,0 +1,1 @@
+{"model": "claude-opus-5-5", "id": "ag2", "rep": 1, "want": ["ag-ui-protocol"], "got": ["ag-ui-protocol"], "ok": true, "cost": 0.10198280000000001, "skill_sha": "a96f27114716"}

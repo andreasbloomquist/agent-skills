@@ -1,0 +1,1 @@
+{"skill": "agent-evals", "file": "tests/test_agent.py", "lang": "python", "grader": "grade.py", "context": ["myapp/agent.py", "myapp/tools.py", "myapp/payloads.py"]}

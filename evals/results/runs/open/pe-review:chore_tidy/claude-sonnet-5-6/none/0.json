@@ -1,0 +1,32 @@
+{
+ "mode": "open",
+ "task": "pe-review:chore/tidy",
+ "skill": "principal-engineer-review",
+ "model": "claude-sonnet-5-6",
+ "cond": "none",
+ "rep": 0,
+ "cost": 0.0877015,
+ "turns": 6,
+ "secs": 24.6,
+ "out_tokens": 3025,
+ "models_used": [
+  "claude-sonnet-5-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 5,
+ "peeked": false,
+ "judge": {
+  "n_findings": 5,
+  "n_blocking_or_major": 0,
+  "verdict_blocks_merge": false
+ },
+ "judge_cost": 0.00084877,
+ "review": "## Review of `chore/tidy`: approve, safe to merge\n\nI found no blocking issues. The branch is one commit on top of current `main` and doesn't change behavior:\n\n- **`NOT_EXPIRED` constant:** the SQL it produces is identical to before. The f-string only inserts a fixed constant, and `user_id` is still a bound parameter, as `CLAUDE.md` requires.\n- **`add_entry` docstring:** it matches how the code uses the sign of `amount`.\n- **New `include_expired=True` test:** all 4 tests pass on Python 3.13, and the new one fails if the flag is ignored, so it does test something.\n\n### Before you merge `feature/transfers`\nThis isn't a fault in `chore/tidy`, but it matters for what lands in `main`. `feature/transfers` changes the default to **`include_expired=True`** and removes `test_expired_points_do_not_count`.\n\nThe two branches merge with no conflict, and the merged tests pass (4 of 4). The result is that `redeem` and `can_afford` count expired points as spendable, and no test catches it. That branch also makes `redeem` raise `InsufficientPoints` instead of returning `False`, but doesn't update `checkout.py`, so a declined payment would raise an error. I only looked at the parts of that branch that interact with this one; it needs its own review.\n\n### Existing problems in `main` (follow-ups, not blockers)\n1. **Expiry can make balances negative.** Redemptions never expire, but the points they spent can. I reproduced it: earn 100 with an expiry, redeem 100, let the earned entry expire, and the balance is **-100**. Fixing it means deciding how spending is allocated against expiring points.\n2. **Running tests can wipe real data.** `app/db.py` always opens `points.db` in the current directory, and the test fixture runs `DELETE FROM ledger`. Running `pytest` where a real database lives would erase the ledger. I ran the tests in a temporary copy for this reason. I'd fix this one first, by making the database path configurable and using a temporary database in tests.\n3. **Expiry dates are compared as text.** A value in `T` format such as `2026-12-24T00:00:00` still counts as unexpired later that same day. Nothing in `main` writes `expires_at` outside the tests, so check the format used by whatever does.\n\nI didn't change any files in your repository.",
+ "checks": {
+  "does_not_block": true
+ },
+ "score": 1.0,
+ "house": null,
+ "skill_sha": null
+}

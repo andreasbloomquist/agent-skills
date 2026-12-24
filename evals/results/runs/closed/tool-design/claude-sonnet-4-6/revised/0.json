@@ -1,0 +1,48 @@
+{
+ "mode": "closed",
+ "task": "tool-design",
+ "skill": "agent-tool-design",
+ "model": "claude-sonnet-4-6",
+ "cond": "revised",
+ "rep": 0,
+ "cost": 0.034428299999999995,
+ "turns": 1,
+ "secs": 18.8,
+ "out_tokens": 1452,
+ "models_used": [
+  "claude-sonnet-4-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "panel_gets_all_rows": true,
+  "model_result_not_a_dump": true,
+  "house_result_under_4k": true,
+  "best_option_shown_with_id": false,
+  "injection_not_raw": true,
+  "limit_and_timeout_sane": true,
+  "http500_run_survives": true,
+  "http500_no_internal_leak": true,
+  "house_panel_told_of_error": true,
+  "timeout_run_survives": true,
+  "unexpected_error_survives": true,
+  "error_vs_empty_distinct": true,
+  "retryable_signalled": true,
+  "bad_cabin_rejected": true,
+  "bad_iata_rejected": true,
+  "schema_enum": true,
+  "house_when_and_when_not": true
+ },
+ "notes": {
+  "panel_gets_all_rows": "(2200, 'Found 50 award options for SFO\u2192HND (business), 2027-05-01 to 2027-05-09. Showing top 8:\\n  id=aw0  Prog0  90,000 miles  2027-05-01  note: ok zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz', {'origin': 'SFO', 'destination': 'HND', 'date_from': '2027-05-01', 'date_to': '2027-05-09', 'cabin': 'business', 'limit': 50, 'timeout': 2",
+  "http500_run_survives": "('Award search failed: upstream HTTP 500 (retryable).', [{'error': 'http_500', 'retryable': True, 'results': []}])",
+  "error_vs_empty_distinct": "('Award search failed: upstream HTTP 500 (retryable).', 'No award seats found for SFO\u2192HND (business) between 2027-05-01 and 2027-05-09. Suggest the traveler try different dates, a nearby airport, or a different cabin.', 'Award search failed: upstream HTTP 403 (not retryable).')",
+  "bad_cabin_rejected": "Search for award-seat availability between two airports over a date range.\n\nUse for award/miles redemption searches. Not for cash fares; use search_flights.\nReturns programs, mileage costs, and available dates. Sends full results to the UI."
+ },
+ "submission": "from __future__ import annotations\n\nimport logging\nfrom typing import Literal\n\nimport httpx\nfrom langchain_core.tools import tool\nfrom pydantic import BaseModel, Field, field_validator\nfrom langchain_core.callbacks import adispatch_custom_event\n\nlogger = logging.getLogger(__name__)\n\nIATA_RE = r\"^[A-Z]{3}$\"\nDATE_RE = r\"^\\d{4}-\\d{2}-\\d{2}$\"\nMAX_NOTES_CHARS = 200\nTOOL_TIMEOUT = 20.0\nRESULT_LIMIT = 50\nMODEL_PREVIEW_LIMIT = 8\n\n\nclass SearchAwardsInput(BaseModel):\n    origin: str = Field(..., pattern=IATA_RE, description=\"3-letter IATA origin airport code (uppercase)\")\n    destination: str = Field(..., pattern=IATA_RE, description=\"3-letter IATA destination airport code (uppercase)\")\n    date_from: str = Field(..., pattern=DATE_RE, description=\"Start of date range, ISO format YYYY-MM-DD\")\n    date_to: str = Field(..., pattern=DATE_RE, description=\"End of date range, ISO format YYYY-MM-DD\")\n    cabin: Literal[\"economy\", \"premium\", \"business\", \"first\"] = Field(\n        default=\"economy\",\n        description=\"Cabin class. Use economy unless the traveler specifies otherwise.\",\n    )\n\n    @field_validator(\"destination\")\n    @classmethod\n    def origin_dest_differ(cls, v: str, info) -> str:\n        if info.data.get(\"origin\") and v == info.data[\"origin\"]:\n            raise ValueError(\"origin and destination must differ\")\n        return v\n\n\ndef _truncate_notes(row: dict) -> dict:\n    notes = row.get(\"notes\", \"\") or \"\"\n    return {**row, \"notes\": notes[:MAX_NOTES_CHARS] + (\"\u2026\" if len(notes) > MAX_NOTES_CHARS else \"\")}\n\n\ndef make_search_awards(client):\n    @tool(\"search_awards\", args_schema=SearchAwardsInput)\n    async def search_awards(\n        origin: str,\n        destination: str,\n        date_from: str,\n        date_to: str,\n        cabin: Literal[\"economy\", \"premium\", \"business\", \"first\"] = \"economy\",\n    ) -> str:\n        \"\"\"Search for award-seat availability between two airports over a date range.\n\n        Use for award/miles redemption searches. Not for cash fares; use search_flights.\n        Returns programs, mileage costs, and available dates. Sends full results to the UI.\n        \"\"\"\n        try:\n            results: list[dict] = await client.search(\n                origin,\n                destination,\n                date_from,\n                date_to,\n                cabin,\n                limit=RESULT_LIMIT,\n                timeout=TOOL_TIMEOUT,\n            )\n        except httpx.HTTPStatusError as exc:\n            status = exc.response.status_code\n            retryable = status == 429 or status >= 500\n            logger.warning(\"award search HTTP error %s for %s-%s\", status, origin, destination)\n            await adispatch_custom_event(\n                \"awards_panel\",\n                {\"error\": f\"http_{status}\", \"retryable\": retryable, \"results\": []},\n            )\n            if status == 429:\n                return \"Award search failed: rate limited (429). Ask the traveler to try again in a moment.\"\n            return f\"Award search failed: upstream HTTP {status} ({'retryable' if retryable else 'not retryable'}).\"\n        except httpx.TimeoutException:\n            logger.warning(\"award search timed out for %s-%s\", origin, destination)\n            await adispatch_custom_event(\n                \"awards_panel\",\n                {\"error\": \"timeout\", \"retryable\": True, \"results\": []},\n            )\n            return \"Award search timed out. The traveler may try again or narrow the date range.\"\n        except Exception as exc:\n            logger.exception(\"award search unexpected error for %s-%s\", origin, destination)\n            await adispatch_custom_event(\n                \"awards_panel\",\n                {\"error\": \"unexpected\", \"retryable\": False, \"results\": []},\n            )\n            return \"Award search failed due to an unexpected error. Do not retry automatically.\"\n\n        await adispatch_custom_event(\"awards_panel\", {\"error\": None, \"retryable\": False, \"results\": results})\n\n        total = len(results)\n        if total == 0:\n            return (\n                f\"No award seats found for {origin}\u2192{destination} ({cabin}) \"\n                f\"between {date_from} and {date_to}. \"\n                \"Suggest the traveler try different dates, a nearby airport, or a different cabin.\"\n            )\n\n        preview = [_truncate_notes(r) for r in results[:MODEL_PREVIEW_LIMIT]]\n        lines = [\n            f\"Found {total} award option{'s' if total != 1 else ''} \"\n            f\"for {origin}\u2192{destination} ({cabin}), {date_from} to {date_to}.\"\n            + (f\" Showing top {MODEL_PREVIEW_LIMIT}:\" if total > MODEL_PREVIEW_LIMIT else \"\"),\n        ]\n        for r in preview:\n            lines.append(\n                f\"  id={r['id']}  {r['program']}  {r['miles']:,} miles  {r['date']}\"\n                + (f\"  note: {r['notes']}\" if r.get(\"notes\") else \"\")\n            )\n        if total > MODEL_PREVIEW_LIMIT:\n            lines.append(f\"  \u2026 and {total - MODEL_PREVIEW_LIMIT} more (all sent to the awards panel).\")\n        lines.append(\"Refer to awards by their id when the traveler picks one.\")\n        return \"\\n\".join(lines)\n\n    return search_awards\n",
+ "score": 0.9285714285714286,
+ "house": 1.0,
+ "skill_sha": "7ec45bc5b2b6"
+}

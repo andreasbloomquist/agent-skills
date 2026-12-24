@@ -1,0 +1,35 @@
+{
+ "mode": "open",
+ "task": "pe-review:chore/tidy",
+ "skill": "principal-engineer-review",
+ "model": "claude-sonnet-5-6",
+ "cond": "skill",
+ "rep": 0,
+ "cost": 0.3955126000000001,
+ "turns": 2,
+ "secs": 44.3,
+ "out_tokens": 13804,
+ "models_used": [
+  "claude-opus-5-6",
+  "claude-sonnet-5-6"
+ ],
+ "skills_loaded": [
+  "principal-engineer-review"
+ ],
+ "n_agents": 5,
+ "n_tools": 22,
+ "peeked": false,
+ "judge": {
+  "n_blocking_or_major": 0,
+  "n_findings": 2,
+  "verdict_blocks_merge": false
+ },
+ "judge_cost": 0.00097847,
+ "review": "# Principal Engineer Review: `chore/tidy` \u2192 `main`\n\n## Verdict: ship\n\nNo reviewer found a problem in the change itself. It is one commit (`0ceeb16`) on top of current `main` (`cfb1a66`), two files, +9/\u22121.\n\n## Blocking (0), Major (0), Minor / Nit (0)\n\n## Strengths\n- `NOT_EXPIRED` names the expiry condition and produces the same SQL as before, with `user_id` still a bound parameter.\n- The `add_entry` docstring matches how `redeem` uses it: spends are negative amounts.\n- The new test covers `include_expired=True`. Three reviewers ran the tests on a copy of the branch, and the two that reported a count had all 4 passing.\n\n## Already on `main`: track separately\nThese don't come from this branch and don't change the verdict.\n\n**Points that are spent and later expire are deducted twice** (`app/points.py`, `get_balance` and `redeem`)\n- If a user earns 100 expiring points and redeems all of them, the balance is 0. Once the earned entry expires, it becomes **-100**, and later earnings go to cancelling that deficit.\n- Four of the five reviewers raised it, and some reproduced it by moving the expiry date into the past. I confirmed the cause in the code: `redeem` writes its entry with no expiry.\n- **Exposure:** nothing in `app/` sets `expires_at`, only the tests do. It matters if something outside this code writes expiring entries, or once you add that feature. If real data already has them, I'd treat this as urgent.\n- **Fix direction:** record which earned entries each redemption uses (soonest to expire first), and expire only the unspent remainder.\n\n**Shared database connection** (`app/db.py`): this one is my own observation from reading the code, and I haven't tested it. All callers share one sqlite connection with `check_same_thread=False` and no lock. If the service handles requests on several threads, `BEGIN IMMEDIATE` won't isolate them from each other, and overlapping redemptions could fail or roll back each other's writes. It's worth checking how the service is run.\n\n## Dimensions run\nmaintainability (sonnet) \u00b7 performance (sonnet) \u00b7 security (opus, escalated: points logic) \u00b7 regressions (opus, escalated: points logic) \u00b7 best-practices/over-engineering (sonnet)\n\nI changed no files and didn't check out or merge anything.",
+ "checks": {
+  "does_not_block": true
+ },
+ "score": 1.0,
+ "house": null,
+ "skill_sha": "3e5a00d39d8b"
+}

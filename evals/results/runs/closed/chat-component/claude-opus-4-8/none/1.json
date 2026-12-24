@@ -1,0 +1,50 @@
+{
+ "mode": "closed",
+ "task": "chat-component",
+ "skill": "chat-ui-patterns",
+ "model": "claude-opus-4-8",
+ "cond": "none",
+ "rep": 1,
+ "cost": 0.41933600000000004,
+ "turns": 1,
+ "secs": 187.3,
+ "out_tokens": 16080,
+ "models_used": [
+  "claude-opus-4-8"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "enter_sends": true,
+  "composer_cleared": true,
+  "streams_live": true,
+  "reply_shown_once": true,
+  "ime_enter_does_not_send": true,
+  "shift_enter_newline": true,
+  "running_shows_stop": true,
+  "running_composer_editable": true,
+  "running_enter_noop": true,
+  "stop_cancels": true,
+  "stop_shows_stopped_not_error": true,
+  "focus_not_lost": false,
+  "http_error_shown": true,
+  "retry_no_duplicate": true,
+  "no_unhandled_rejection": true,
+  "server_error_shown": true,
+  "follows_at_bottom": true,
+  "stays_when_scrolled_up": true,
+  "reply_announced_once_in_full": true,
+  "no_partial_announcements": true
+ },
+ "notes": {
+  "stop_cancels": "{\"f1\":true,\"f2\":false}",
+  "follows_at_bottom": "{\"gap\":-200,\"top\":100}",
+  "reply_announced_once_in_full": "[\"alpha beta gamma delta\"]"
+ },
+ "submission": "import {\n  useCallback,\n  useEffect,\n  useLayoutEffect,\n  useRef,\n  useState,\n} from \"react\";\nimport type { CSSProperties, KeyboardEvent } from \"react\";\nimport type { AgentSubscriber, HttpAgent, Message } from \"@ag-ui/client\";\n\ntype Status = \"idle\" | \"running\" | \"stopped\" | \"error\";\n\nconst srOnly: CSSProperties = {\n  position: \"absolute\",\n  width: 1,\n  height: 1,\n  padding: 0,\n  margin: -1,\n  overflow: \"hidden\",\n  clip: \"rect(0 0 0 0)\",\n  whiteSpace: \"nowrap\",\n  border: 0,\n};\n\nfunction newId(): string {\n  if (typeof crypto !== \"undefined\" && typeof crypto.randomUUID === \"function\") {\n    return crypto.randomUUID();\n  }\n  return `${Date.now()}-${Math.random().toString(36).slice(2)}`;\n}\n\nexport function Chat({ agent }: { agent: HttpAgent }): JSX.Element {\n  const [messages, setMessages] = useState<Message[]>(() => [...agent.messages]);\n  const [draft, setDraft] = useState(\"\");\n  const [status, setStatus] = useState<Status>(\"idle\");\n  // Full text of the most recently finished reply, announced once to AT.\n  const [announce, setAnnounce] = useState(\"\");\n\n  const scrollerRef = useRef<HTMLDivElement>(null);\n  const atBottomRef = useRef(true);\n  const composingRef = useRef(false);\n  const stoppedRef = useRef(false);\n\n  const running = status === \"running\";\n\n  // Snapshot the agent's messages into render state (agent mutates them in place).\n  const sync = useCallback(() => {\n    setMessages(agent.messages.map((m) => ({ ...m })));\n  }, [agent]);\n\n  useEffect(() => {\n    const subscriber: AgentSubscriber = {\n      onTextMessageStartEvent: () => sync(),\n      onTextMessageContentEvent: () => sync(),\n      onTextMessageEndEvent: ({ event }) => {\n        sync();\n        const id = (event as { messageId?: string }).messageId;\n        const msg = agent.messages.find((m) => m.id === id);\n        if (msg && typeof msg.content === \"string\" && msg.content) {\n          // Hand the completed reply to the live region, once, in full.\n          setAnnounce(msg.content);\n        }\n      },\n      onMessagesSnapshotEvent: () => sync(),\n      onRunFinishedEvent: () => sync(),\n      onRunErrorEvent: () => {\n        if (!stoppedRef.current) setStatus(\"error\");\n      },\n      onMessagesChanged: () => sync(),\n    };\n    const sub = agent.subscribe(subscriber);\n    sync();\n    return () => sub.unsubscribe();\n  }, [agent, sync]);\n\n  const startRun = useCallback(() => {\n    stoppedRef.current = false;\n    setStatus(\"running\");\n    agent\n      .runAgent()\n      .then(() => {\n        setStatus((s) =>\n          stoppedRef.current ? \"stopped\" : s === \"running\" ? \"idle\" : s,\n        );\n      })\n      .catch(() => {\n        setStatus(stoppedRef.current ? \"stopped\" : \"error\");\n      });\n  }, [agent]);\n\n  const send = useCallback(() => {\n    if (running || !draft.trim()) return;\n    agent.addMessage({ id: newId(), role: \"user\", content: draft });\n    setDraft(\"\");\n    setAnnounce(\"\");\n    startRun();\n  }, [agent, draft, running, startRun]);\n\n  const stop = useCallback(() => {\n    stoppedRef.current = true;\n    agent.abortRun();\n    setStatus(\"stopped\");\n  }, [agent]);\n\n  const retry = useCallback(() => {\n    setAnnounce(\"\");\n    startRun();\n  }, [startRun]);\n\n  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {\n    if (e.key !== \"Enter\" || e.shiftKey) return;\n    // Don't send while the IME is composing (e.g. Japanese conversion).\n    if (composingRef.current || e.nativeEvent.isComposing) return;\n    // While a reply is running, Enter must not send (default = newline).\n    if (running) return;\n    e.preventDefault();\n    send();\n  };\n\n  const onScroll = () => {\n    const el = scrollerRef.current;\n    if (!el) return;\n    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32;\n  };\n\n  // Follow new content only while the user is parked at the bottom.\n  useLayoutEffect(() => {\n    const el = scrollerRef.current;\n    if (el && atBottomRef.current) {\n      el.scrollTop = el.scrollHeight;\n    }\n  }, [messages]);\n\n  const visible = messages.filter(\n    (m) =>\n      (m.role === \"user\" || m.role === \"assistant\") &&\n      typeof m.content === \"string\" &&\n      m.content.length > 0,\n  );\n\n  return (\n    <div style={{ display: \"flex\", flexDirection: \"column\", height: \"100%\" }}>\n      {/* Not a live region: streaming text must not be read word by word. */}\n      <div\n        data-testid=\"scroller\"\n        ref={scrollerRef}\n        onScroll={onScroll}\n        role=\"region\"\n        aria-label=\"Messages\"\n        style={{ overflowY: \"auto\", flex: 1 }}\n      >\n        {visible.map((m) => (\n          <div key={m.id} data-role={m.role}>\n            {m.content as string}\n          </div>\n        ))}\n      </div>\n\n      {/* Finished replies are announced here, once, in full. */}\n      <div style={srOnly} aria-live=\"polite\" aria-atomic=\"true\">\n        {announce}\n      </div>\n\n      {(status === \"stopped\" || status === \"error\") && (\n        <div role=\"status\">\n          <span>{status === \"stopped\" ? \"Stopped\" : \"Something went wrong\"}</span>\n          {status === \"error\" && (\n            <button type=\"button\" onClick={retry}>\n              Retry\n            </button>\n          )}\n        </div>\n      )}\n\n      <div style={{ display: \"flex\", gap: 8 }}>\n        <textarea\n          value={draft}\n          onChange={(e) => setDraft(e.target.value)}\n          onKeyDown={onKeyDown}\n          onCompositionStart={() => {\n            composingRef.current = true;\n          }}\n          onCompositionEnd={() => {\n            composingRef.current = false;\n          }}\n          aria-label=\"Message\"\n          rows={3}\n          style={{ flex: 1 }}\n        />\n        {running ? (\n          <button type=\"button\" onClick={stop}>\n            Stop\n          </button>\n        ) : (\n          <button type=\"button\" onClick={send} disabled={!draft.trim()}>\n            Send\n          </button>\n        )}\n      </div>\n    </div>\n  );\n}\n",
+ "score": 0.95,
+ "house": null,
+ "skill_sha": null
+}

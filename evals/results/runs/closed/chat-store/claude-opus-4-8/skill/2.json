@@ -1,0 +1,52 @@
+{
+ "mode": "closed",
+ "task": "chat-store",
+ "skill": "chat-ui-patterns",
+ "model": "claude-opus-4-8",
+ "cond": "skill",
+ "rep": 2,
+ "cost": 0.14780100000000002,
+ "turns": 1,
+ "secs": 46.9,
+ "out_tokens": 3853,
+ "models_used": [
+  "claude-opus-4-8"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "send_shows_user_message": true,
+  "status_running": true,
+  "draft_is_all_text_so_far": false,
+  "commit_on_end": false,
+  "status_idle_after": true,
+  "tool_running_until_result": true,
+  "tool_done_on_result": true,
+  "stop_status": true,
+  "stop_cancels_request": true,
+  "stop_discards_partial": true,
+  "partial_not_resent": true,
+  "http_error_status": true,
+  "send_never_rejects": true,
+  "retry_no_duplicate": true,
+  "retry_recovers": false,
+  "server_error_status": true,
+  "error_midstream_retry_clean": true,
+  "send_noop_while_running": true,
+  "stable_snapshot": true,
+  "new_snapshot_on_change": true
+ },
+ "notes": {
+  "send_shows_user_message": "{\"seen\":[\"\",\"one \",\"one two \"],\"e\":{\"status\":\"idle\",\"messages\":[{\"id\":\"9bf69daf-22b6-48bd-bfcb-ec5ec5894894\",\"role\":\"user\",\"text\":\"hello\"},{\"id\":\"a\",\"role\":\"assistant\",\"text\":\"one two \"}],\"draft\":null,\"tools\":{}}}",
+  "tool_running_until_result": "{\"a\":{\"name\":\"find\",\"status\":\"running\"},\"b\":{\"name\":\"find\",\"status\":\"done\"}}",
+  "stop_status": "{\"st\":{\"status\":\"stopped\",\"messages\":[{\"id\":\"d27cc5d4-117c-4969-9ff9-dda772a787e5\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"ids\":[{\"id\":\"d27cc5d4-117c-4969-9ff9-dda772a787e5\",\"role\":\"user\",\"content\":\"x\"},{\"id\":\"76a5f989-65f3-4d6c-9eda-af8d9de4eb99\",\"role\":\"user\",\"content\":\"next\"}]}",
+  "http_error_status": "{\"o\":\"ok\",\"st\":{\"status\":\"error\",\"messages\":[{\"id\":\"fc908966-ebc5-45c2-8217-ba88b29d0dbe\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"e\":{\"status\":\"idle\",\"messages\":[{\"id\":\"fc908966-ebc5-45c2-8217-ba88b29d0dbe\",\"role\":\"user\",\"text\":\"x\"},{\"id\":\"a\",\"role\":\"assistant\",\"text\":\"\"}],\"draft\":null,\"tools\":{}}}",
+  "server_error_status": "{\"st\":{\"status\":\"error\",\"messages\":[{\"id\":\"24c94e97-5ecf-43a3-bd5f-589f7cb57437\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"b\":[{\"id\":\"24c94e97-5ecf-43a3-bd5f-589f7cb57437\",\"role\":\"user\",\"content\":\"x\"}]}"
+ },
+ "submission": "import { HttpAgent } from \"@ag-ui/client\";\n\nexport type ChatState = {\n  status: \"idle\" | \"running\" | \"stopped\" | \"error\";\n  messages: { id: string; role: \"user\" | \"assistant\"; text: string }[]; // finished messages only\n  draft: { id: string; text: string } | null;                           // the reply being streamed\n  tools: Record<string, { name: string; status: \"running\" | \"done\" }>;  // by tool call id\n};\n\nexport function createChatStore(opts: {\n  url: string;\n  threadId: string;\n  fetch: typeof fetch;\n}): {\n  getState(): ChatState;\n  subscribe(listener: () => void): () => void;\n  send(text: string): Promise<void>;\n  stop(): void;\n  retry(): Promise<void>;\n} {\n  const agent = new HttpAgent({\n    url: opts.url,\n    threadId: opts.threadId,\n    fetch: opts.fetch,\n  });\n\n  // Single immutable snapshot, replaced wholesale on every change so that\n  // useSyncExternalStore sees referential equality until something actually moves.\n  let state: ChatState = {\n    status: \"idle\",\n    messages: [],\n    draft: null,\n    tools: {},\n  };\n\n  const listeners = new Set<() => void>();\n\n  function emit() {\n    for (const l of listeners) l();\n  }\n\n  function setState(next: Partial<ChatState>) {\n    state = { ...state, ...next };\n    emit();\n  }\n\n  // Remove the partial, unfinished assistant message (pushed into agent.messages\n  // on TEXT_MESSAGE_START) so the server never replays it as history on the next run.\n  function dropPartial() {\n    const partialId = state.draft?.id;\n    if (partialId != null) {\n      agent.setMessages(agent.messages.filter((m) => m.id !== partialId));\n    }\n  }\n\n  // Drop a trailing assistant message from agent.messages, used before a retry so the\n  // failed turn's reply is not re-sent as history nor shown twice.\n  function dropTrailingAssistant() {\n    const msgs = agent.messages;\n    const last = msgs[msgs.length - 1];\n    if (last && last.role === \"assistant\") {\n      agent.setMessages(msgs.slice(0, -1));\n    }\n  }\n\n  agent.subscribe({\n    onRunStartedEvent: () => {\n      setState({ status: \"running\" });\n    },\n\n    onTextMessageContentEvent: ({ event, textMessageBuffer }) => {\n      setState({ draft: { id: event.messageId, text: textMessageBuffer } });\n    },\n\n    onTextMessageEndEvent: () => {\n      const draft = state.draft;\n      if (!draft) return;\n      setState({\n        messages: [\n          ...state.messages,\n          { id: draft.id, role: \"assistant\", text: draft.text },\n        ],\n        draft: null,\n      });\n    },\n\n    onToolCallStartEvent: ({ event }) => {\n      setState({\n        tools: {\n          ...state.tools,\n          [event.toolCallId]: { name: event.toolCallName, status: \"running\" },\n        },\n      });\n    },\n\n    onToolCallResultEvent: ({ event }) => {\n      const existing = state.tools[event.toolCallId];\n      setState({\n        tools: {\n          ...state.tools,\n          [event.toolCallId]: {\n            name: existing ? existing.name : \"\",\n            status: \"done\",\n          },\n        },\n      });\n    },\n\n    onRunErrorEvent: ({ event }) => {\n      // The transport synthesizes RUN_ERROR {code: \"abort\"} when abortRun() is called.\n      const stopped = event.code === \"abort\";\n      dropPartial();\n      setState({ status: stopped ? \"stopped\" : \"error\", draft: null });\n    },\n\n    onRunFailed: () => {\n      dropPartial();\n      setState({ status: \"error\", draft: null });\n    },\n\n    onRunFinishedEvent: () => {\n      // A stop/error has already set a terminal status; only a clean run returns to idle.\n      if (state.status === \"running\") setState({ status: \"idle\" });\n    },\n  });\n\n  function newId(): string {\n    return crypto.randomUUID();\n  }\n\n  async function run(): Promise<void> {\n    try {\n      await agent.runAgent();\n    } catch {\n      // runAgent resolves even on abort; a transport failure surfaces via onRunFailed.\n      // Guarantee send()/retry() never reject regardless.\n      if (state.status === \"running\") {\n        dropPartial();\n        setState({ status: \"error\", draft: null });\n      }\n    }\n  }\n\n  return {\n    getState() {\n      return state;\n    },\n\n    subscribe(listener: () => void) {\n      listeners.add(listener);\n      return () => {\n        listeners.delete(listener);\n      };\n    },\n\n    async send(text: string) {\n      if (state.status === \"running\") return;\n      const id = newId();\n      agent.addMessage({ id, role: \"user\", content: text });\n      setState({\n        status: \"running\",\n        messages: [...state.messages, { id, role: \"user\", text }],\n        draft: null,\n      });\n      await run();\n    },\n\n    stop() {\n      agent.abortRun();\n    },\n\n    async retry() {\n      if (state.status === \"running\") return;\n      // The user message is already in history; strip any partial assistant reply so the\n      // turn runs again without duplicating anything on screen or in the request.\n      dropTrailingAssistant();\n      setState({ status: \"running\", draft: null });\n      await run();\n    },\n  };\n}\n",
+ "score": 0.85,
+ "house": null,
+ "skill_sha": "07527bb28476"
+}

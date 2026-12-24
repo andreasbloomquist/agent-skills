@@ -1,0 +1,52 @@
+{
+ "mode": "closed",
+ "task": "chat-store",
+ "skill": "chat-ui-patterns",
+ "model": "claude-sonnet-4-6",
+ "cond": "revised",
+ "rep": 0,
+ "cost": 0.034512299999999996,
+ "turns": 1,
+ "secs": 15.7,
+ "out_tokens": 1354,
+ "models_used": [
+  "claude-sonnet-4-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "send_shows_user_message": true,
+  "status_running": true,
+  "draft_is_all_text_so_far": false,
+  "commit_on_end": false,
+  "status_idle_after": false,
+  "tool_running_until_result": false,
+  "tool_done_on_result": false,
+  "stop_status": false,
+  "stop_cancels_request": false,
+  "stop_discards_partial": false,
+  "partial_not_resent": false,
+  "http_error_status": true,
+  "send_never_rejects": true,
+  "retry_no_duplicate": true,
+  "retry_recovers": false,
+  "server_error_status": false,
+  "error_midstream_retry_clean": false,
+  "send_noop_while_running": true,
+  "stable_snapshot": true,
+  "new_snapshot_on_change": false
+ },
+ "notes": {
+  "send_shows_user_message": "{\"seen\":[null,null,null],\"e\":{\"status\":\"running\",\"messages\":[{\"id\":\"5f0ec04d-35e3-47f3-a0d8-2706ec4c4841\",\"role\":\"user\",\"text\":\"hello\"}],\"draft\":null,\"tools\":{}}}",
+  "tool_running_until_result": "{}",
+  "stop_status": "Error: no request 1",
+  "http_error_status": "{\"o\":\"ok\",\"st\":{\"status\":\"error\",\"messages\":[{\"id\":\"6644d5ab-0df5-4522-b800-2a815bad3d37\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"e\":{\"status\":\"running\",\"messages\":[{\"id\":\"6644d5ab-0df5-4522-b800-2a815bad3d37\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}}}",
+  "server_error_status": "Error: no request 1"
+ },
+ "submission": "import { HttpAgent, type Message } from \"@ag-ui/client\";\n\nexport type ChatState = {\n  status: \"idle\" | \"running\" | \"stopped\" | \"error\";\n  messages: { id: string; role: \"user\" | \"assistant\"; text: string }[];\n  draft: { id: string; text: string } | null;\n  tools: Record<string, { name: string; status: \"running\" | \"done\" }>;\n};\n\nexport function createChatStore(opts: {\n  url: string;\n  threadId: string;\n  fetch: typeof fetch;\n}): {\n  getState(): ChatState;\n  subscribe(listener: () => void): () => void;\n  send(text: string): Promise<void>;\n  stop(): void;\n  retry(): Promise<void>;\n} {\n  let state: ChatState = {\n    status: \"idle\",\n    messages: [],\n    draft: null,\n    tools: {},\n  };\n\n  const listeners = new Set<() => void>();\n\n  function setState(patch: Partial<ChatState>) {\n    state = { ...state, ...patch };\n    for (const l of listeners) l();\n  }\n\n  const agent = new HttpAgent({\n    url: opts.url,\n    threadId: opts.threadId,\n    fetch: opts.fetch,\n  });\n\n  function agentMessages(): Message[] {\n    return state.messages.map((m) => ({\n      id: m.id,\n      role: m.role,\n      content: [{ type: \"text\" as const, text: m.text }],\n    }));\n  }\n\n  async function runAgent(messages: Message[]): Promise<void> {\n    agent.setMessages(messages);\n\n    let draftId = \"\";\n    let draftText = \"\";\n    const tools: Record<string, { name: string; status: \"running\" | \"done\" }> =\n      {};\n\n    setState({ status: \"running\", draft: null, tools: {} });\n\n    try {\n      await agent.runAgent({\n        onTextMessageStartEvent: (event) => {\n          draftId = event.messageId;\n          draftText = \"\";\n          setState({ draft: { id: draftId, text: \"\" } });\n        },\n        onTextMessageContentEvent: (event) => {\n          draftText = event.textMessageBuffer + event.delta;\n          setState({ draft: { id: draftId, text: draftText } });\n        },\n        onTextMessageEndEvent: () => {\n          // draft text is now complete; will be committed on run finished\n        },\n        onToolCallStartEvent: (event) => {\n          tools[event.toolCallId] = {\n            name: event.toolCallName,\n            status: \"running\",\n          };\n          setState({ tools: { ...tools } });\n        },\n        onToolCallResultEvent: (event) => {\n          if (tools[event.toolCallId]) {\n            tools[event.toolCallId] = {\n              ...tools[event.toolCallId],\n              status: \"done\",\n            };\n            setState({ tools: { ...tools } });\n          }\n        },\n        onRunFinishedEvent: () => {\n          const finished = draftId\n            ? [\n                ...state.messages,\n                { id: draftId, role: \"assistant\" as const, text: draftText },\n              ]\n            : state.messages;\n          setState({\n            status: \"idle\",\n            messages: finished,\n            draft: null,\n            tools: { ...tools },\n          });\n        },\n        onRunErrorEvent: (event) => {\n          if ((event as { code?: string }).code === \"abort\") {\n            setState({ status: \"stopped\", draft: null });\n          } else {\n            setState({ status: \"error\", draft: null });\n          }\n        },\n        onRunFailedEvent: () => {\n          setState({ status: \"error\", draft: null });\n        },\n      });\n    } catch {\n      // runAgent rejects on HTTP/network errors; onRunErrorEvent / onRunFailedEvent\n      // may or may not have fired; only update if still running\n      if (state.status === \"running\") {\n        setState({ status: \"error\", draft: null });\n      }\n    }\n  }\n\n  return {\n    getState() {\n      return state;\n    },\n\n    subscribe(listener) {\n      listeners.add(listener);\n      return () => listeners.delete(listener);\n    },\n\n    async send(text) {\n      if (state.status === \"running\") return;\n\n      const userMsg: Message = {\n        id: crypto.randomUUID(),\n        role: \"user\",\n        content: [{ type: \"text\", text }],\n      };\n\n      const stateUserMsg = { id: userMsg.id, role: \"user\" as const, text };\n      const nextMessages = [...state.messages, stateUserMsg];\n      setState({ messages: nextMessages, tools: {} });\n\n      await runAgent(agentMessages());\n    },\n\n    stop() {\n      if (state.status !== \"running\") return;\n      agent.abortRun();\n      // status is set to \"stopped\" in onRunErrorEvent with code === \"abort\"\n    },\n\n    async retry() {\n      if (state.status === \"running\") return;\n      // re-run with the existing messages (user message already present)\n      setState({ tools: {} });\n      await runAgent(agentMessages());\n    },\n  };\n}\n",
+ "score": 0.35,
+ "house": null,
+ "skill_sha": "3e2ea6485608"
+}

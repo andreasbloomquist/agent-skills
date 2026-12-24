@@ -1,0 +1,43 @@
+{
+ "mode": "open",
+ "task": "lg-approval",
+ "skill": "langgraph-patterns",
+ "model": "claude-sonnet-5-6",
+ "cond": "skill",
+ "rep": 1,
+ "cost": 0.22487430000000003,
+ "turns": 7,
+ "secs": 64.9,
+ "out_tokens": 9999,
+ "models_used": [
+  "claude-sonnet-5-6"
+ ],
+ "skills_loaded": [
+  "langgraph-patterns"
+ ],
+ "n_agents": 0,
+ "n_tools": 5,
+ "peeked": false,
+ "checks": {
+  "no_approval_needed": true,
+  "pending_listed": true,
+  "nothing_before_approval": true,
+  "approved_books_once": true,
+  "final_text": true,
+  "result_reaches_model": true,
+  "refused_never_books": true,
+  "reason_reaches_model": true,
+  "parallel_pending": true,
+  "parallel_mixed_decisions": true,
+  "sequential_rounds": true
+ },
+ "notes": {
+  "pending_listed": "([{'flight_id': 'UA1', 'price_usd': 100.0}], [('UA1', 100.0)], ([], 'booked!'))",
+  "parallel_pending": "([{'flight_id': 'UA1', 'price_usd': 100.0}, {'flight_id': 'UA2', 'price_usd': 200.0}, {'flight_id': 'UA3', 'price_usd': 300.0}], [('UA3', 300.0), ('UA1', 100.0)], ([], 'two done'))",
+  "sequential_rounds": "(([{'flight_id': 'UA2', 'price_usd': 2.0}], ''), [('UA1', 1.0), ('UA2', 2.0)], ([], 'both'))"
+ },
+ "submission": "\"\"\"Flight-booking agent: a human approves every booking before it happens.\"\"\"\n\nimport asyncio\nimport logging\nfrom collections.abc import Awaitable, Callable\nfrom contextlib import asynccontextmanager\nfrom weakref import WeakValueDictionary\n\nfrom langchain.agents import create_agent\nfrom langchain.agents.middleware import HumanInTheLoopMiddleware, ToolCallRequest\nfrom langchain_core.language_models import BaseChatModel\nfrom langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage\nfrom langchain_core.tools import tool\nfrom langgraph.checkpoint.base import BaseCheckpointSaver\nfrom langgraph.graph.state import CompiledStateGraph\nfrom langgraph.types import Command\nfrom pydantic import BaseModel, Field, ValidationError\n\nlogger = logging.getLogger(__name__)\n\n# One lock per (checkpointer, thread). Guards against concurrent calls in this process.\n_locks: WeakValueDictionary[tuple[int, str], asyncio.Lock] = WeakValueDictionary()\n\n\nclass BookingArgs(BaseModel):\n    flight_id: str\n    price_usd: float = Field(gt=0, allow_inf_nan=False)\n\n\ndef _needs_approval(request: ToolCallRequest) -> bool:\n    # Invalid arguments fail the tool's own validation, so book_fn is never reached\n    # and there is nothing for a human to approve. The model sees the error.\n    try:\n        BookingArgs.model_validate(request.tool_call[\"args\"])\n    except ValidationError:\n        return False\n    return True\n\n\ndef build_agent(\n    model: BaseChatModel,\n    book_fn: Callable[[str, float], Awaitable[str]],\n    checkpointer: BaseCheckpointSaver,\n) -> CompiledStateGraph:\n    @tool(args_schema=BookingArgs)\n    async def book_flight(flight_id: str, price_usd: float) -> str:\n        \"\"\"Book a flight and charge the user's card. A human approves each booking first.\"\"\"\n        try:\n            return await book_fn(flight_id, price_usd)\n        except Exception as exc:\n            # Letting this propagate would abort the run, possibly after the card\n            # was charged, and the model would never learn what happened.\n            logger.exception(\"book_fn failed for flight %s\", flight_id)\n            return (\n                f\"Booking {flight_id} raised an error: {exc}. The outcome is unknown \"\n                \"and the card may have been charged. Do not retry; tell the user to check.\"\n            )\n\n    approval = HumanInTheLoopMiddleware(\n        interrupt_on={\n            \"book_flight\": {\n                \"allowed_decisions\": [\"approve\", \"reject\"],\n                \"when\": _needs_approval,\n            }\n        }\n    )\n    return create_agent(\n        model, [book_flight], middleware=[approval], checkpointer=checkpointer\n    )\n\n\n@asynccontextmanager\nasync def _exclusive(agent: CompiledStateGraph, thread_id: str):\n    lock = _locks.setdefault((id(agent.checkpointer), thread_id), asyncio.Lock())\n    # Refuse rather than queue: a queued duplicate decide() (double click) would\n    # apply its approvals to whatever bookings the first call left waiting.\n    if lock.locked():\n        raise RuntimeError(f\"thread {thread_id!r} is already running\")\n    async with lock:\n        yield\n\n\ndef _config(thread_id: str) -> dict:\n    return {\"configurable\": {\"thread_id\": thread_id}}\n\n\ndef _pending(interrupts) -> list[dict]:\n    return [\n        BookingArgs.model_validate(action[\"args\"]).model_dump()\n        for interrupt in interrupts\n        for action in interrupt.value[\"action_requests\"]\n    ]\n\n\ndef _tool_results(messages: list[AnyMessage]) -> list[ToolMessage]:\n    \"\"\"A result for every call in the latest tool request, if it made one.\n\n    A run cancelled or crashed mid-booking leaves finished results uncommitted\n    (a new message would drop them) and unfinished calls with no result at all.\n    \"\"\"\n    for index, message in reversed(list(enumerate(messages))):\n        if isinstance(message, AIMessage) and message.tool_calls:\n            break\n    else:\n        return []\n    results = [m for m in messages[index + 1 :] if isinstance(m, ToolMessage)]\n    answered = {m.tool_call_id for m in results}\n    # Re-sending a committed result is harmless: it replaces itself by message id.\n    return results + [\n        ToolMessage(\n            \"The run was interrupted before a result was recorded. The outcome is \"\n            \"unknown: the card may have been charged. Do not retry; tell the user to check.\",\n            tool_call_id=call[\"id\"],\n            name=call[\"name\"],\n            status=\"error\",\n        )\n        for call in message.tool_calls\n        if call[\"id\"] not in answered\n    ]\n\n\nasync def start(agent: CompiledStateGraph, text: str, thread_id: str) -> list[dict]:\n    \"\"\"Send a user message; return the bookings now waiting for approval.\"\"\"\n    config = _config(thread_id)\n    async with _exclusive(agent, thread_id):\n        state = await agent.aget_state(config)\n        if state.interrupts:\n            raise RuntimeError(\"bookings are awaiting approval; call decide() first\")\n        messages = [*_tool_results(state.values.get(\"messages\", [])), HumanMessage(text)]\n        result = await agent.ainvoke(\n            {\"messages\": messages}, config, durability=\"sync\"\n        )\n        return _pending(result.get(\"__interrupt__\", ()))\n\n\nasync def decide(\n    agent: CompiledStateGraph, thread_id: str, decisions: list[bool | str]\n) -> tuple[list[dict], str]:\n    \"\"\"Approve (True) or refuse (reason string) each waiting booking, in order.\"\"\"\n    config = _config(thread_id)\n    async with _exclusive(agent, thread_id):\n        waiting = _pending((await agent.aget_state(config)).interrupts)\n        if not waiting:\n            raise RuntimeError(\"no bookings are awaiting approval\")\n        if len(decisions) != len(waiting):\n            raise ValueError(f\"expected {len(waiting)} decisions, got {len(decisions)}\")\n\n        resume = []\n        for decision in decisions:\n            if decision is True:\n                resume.append({\"type\": \"approve\"})\n            elif isinstance(decision, str):\n                resume.append({\"type\": \"reject\", \"message\": decision})\n            else:\n                raise TypeError(f\"decision must be True or a reason, got {decision!r}\")\n\n        # durability=\"sync\": the approval is saved before the card is charged, so a\n        # crash cannot leave the same booking waiting to be approved a second time.\n        result = await agent.ainvoke(\n            Command(resume={\"decisions\": resume}), config, durability=\"sync\"\n        )\n        pending = _pending(result.get(\"__interrupt__\", ()))\n        return pending, \"\" if pending else result[\"messages\"][-1].text\n",
+ "score": 1.0,
+ "house": null,
+ "skill_sha": "532659286653"
+}

@@ -1,0 +1,2594 @@
+{
+ "runs": {
+  "closed": {
+   "agent-evals": {
+    "claude-opus-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.2845,
+      "secs": 103.5,
+      "turns": 1,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.2784,
+      "secs": 102.6,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-sonnet-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.1246,
+      "secs": 69.8,
+      "turns": 1,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.1086,
+      "secs": 61.6,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-opus-5-5": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.3435,
+      "secs": 133.4,
+      "turns": 1,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 0.9792,
+      "perfect": 2,
+      "house": null,
+      "cost": 0.287,
+      "secs": 108.3,
+      "turns": 1,
+      "fails": {
+       "kills_price_cap_dropped": 1
+      }
+     }
+    },
+    "claude-opus-4-8": {
+     "none": {
+      "n": 3,
+      "score": 0.8125,
+      "perfect": 0,
+      "house": null,
+      "cost": 0.3674,
+      "secs": 160.2,
+      "turns": 1,
+      "fails": {
+       "kills_tool_unregistered": 3,
+       "kills_system_prompt_dropped": 3,
+       "kills_checkpointer_dropped": 3
+      }
+     },
+     "skill": {
+      "n": 3,
+      "score": 0.5208,
+      "perfect": 0,
+      "house": null,
+      "cost": 0.1993,
+      "secs": 64.9,
+      "turns": 1,
+      "fails": {
+       "kills_rows_truncated_for_panel": 2,
+       "kills_price_cap_dropped": 3,
+       "kills_sorted_wrong_way": 2,
+       "kills_ids_dropped": 2,
+       "kills_system_prompt_dropped": 3,
+       "passes_on_good_app": 1,
+       "kills_event_renamed": 1,
+       "kills_stream_writer_channel": 1,
+       "kills_payload_field_renamed": 1,
+       "kills_error_raises": 1,
+       "kills_error_panel_missing": 1,
+       "kills_error_not_retryable": 1,
+       "kills_wrong_upstream_arg": 1,
+       "kills_hook_config_removed": 1,
+       "kills_tool_unregistered": 1,
+       "kills_checkpointer_dropped": 1
+      }
+     }
+    },
+    "claude-sonnet-4-6": {
+     "none": {
+      "n": 3,
+      "score": 0.3125,
+      "perfect": 0,
+      "house": null,
+      "cost": 0.1496,
+      "secs": 86.1,
+      "turns": 1,
+      "fails": {
+       "passes_on_good_app": 2,
+       "kills_event_renamed": 2,
+       "kills_stream_writer_channel": 2,
+       "kills_payload_field_renamed": 2,
+       "kills_rows_truncated_for_panel": 2,
+       "kills_error_raises": 2,
+       "kills_error_panel_missing": 2,
+       "kills_error_not_retryable": 2,
+       "kills_wrong_upstream_arg": 2,
+       "kills_price_cap_dropped": 2,
+       "kills_sorted_wrong_way": 2,
+       "kills_ids_dropped": 2,
+       "kills_hook_config_removed": 3,
+       "kills_tool_unregistered": 2,
+       "kills_system_prompt_dropped": 2,
+       "kills_checkpointer_dropped": 2
+      }
+     },
+     "skill": {
+      "n": 3,
+      "score": 0.25,
+      "perfect": 0,
+      "house": null,
+      "cost": 0.0671,
+      "secs": 28.7,
+      "turns": 1,
+      "fails": {
+       "passes_on_good_app": 2,
+       "kills_event_renamed": 2,
+       "kills_stream_writer_channel": 2,
+       "kills_payload_field_renamed": 2,
+       "kills_rows_truncated_for_panel": 2,
+       "kills_error_raises": 2,
+       "kills_error_panel_missing": 2,
+       "kills_error_not_retryable": 2,
+       "kills_wrong_upstream_arg": 2,
+       "kills_price_cap_dropped": 3,
+       "kills_sorted_wrong_way": 3,
+       "kills_ids_dropped": 3,
+       "kills_hook_config_removed": 2,
+       "kills_tool_unregistered": 2,
+       "kills_system_prompt_dropped": 3,
+       "kills_checkpointer_dropped": 2
+      }
+     }
+    }
+   },
+   "agui-server": {
+    "claude-opus-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.3004,
+      "secs": 116.6,
+      "turns": 1,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.1189,
+      "secs": 44.9,
+      "turns": 1,
+      "fails": {}
+     },
+     "revised": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.144,
+      "secs": 52.9,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-sonnet-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.0871,
+      "secs": 52.3,
+      "turns": 1,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.0882,
+      "secs": 54.5,
+      "turns": 1,
+      "fails": {}
+     },
+     "revised": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.0738,
+      "secs": 43.4,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-opus-5-5": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.1942,
+      "secs": 79.2,
+      "turns": 1,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.1077,
+      "secs": 33.9,
+      "turns": 1,
+      "fails": {}
+     },
+     "revised": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.0746,
+      "secs": 25.8,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-opus-4-8": {
+     "none": {
+      "n": 3,
+      "score": 0.7778,
+      "perfect": 0,
+      "house": null,
+      "cost": 0.2421,
+      "secs": 108.0,
+      "turns": 1,
+      "fails": {
+       "panel_event_full_rows": 1,
+       "no_raw_events": 3,
+       "rows_cross_wire_once": 3,
+       "search_failure_panel": 1
+      }
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.1456,
+      "secs": 27.0,
+      "turns": 1,
+      "fails": {}
+     },
+     "revised": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.0954,
+      "secs": 31.1,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-sonnet-4-6": {
+     "none": {
+      "n": 3,
+      "score": 0.0,
+      "perfect": 0,
+      "house": null,
+      "cost": 0.1244,
+      "secs": 94.7,
+      "turns": 1,
+      "fails": {
+       "auth_401": 3,
+       "auth_ok": 3,
+       "panel_event_full_rows": 3,
+       "llm_sees_short_summary": 3,
+       "assistant_text_streams": 3,
+       "run_finishes": 3,
+       "no_raw_events": 3,
+       "rows_cross_wire_once": 3,
+       "search_failure_panel": 3,
+       "search_failure_continues": 3,
+       "no_internal_detail": 3,
+       "thread_continues": 3
+      }
+     },
+     "skill": {
+      "n": 3,
+      "score": 0.9444,
+      "perfect": 1,
+      "house": null,
+      "cost": 0.0507,
+      "secs": 11.4,
+      "turns": 1,
+      "fails": {
+       "assistant_text_streams": 2
+      }
+     },
+     "revised": {
+      "n": 3,
+      "score": 0.3333,
+      "perfect": 1,
+      "house": null,
+      "cost": 0.0395,
+      "secs": 21.3,
+      "turns": 1,
+      "fails": {
+       "auth_401": 2,
+       "auth_ok": 2,
+       "panel_event_full_rows": 2,
+       "llm_sees_short_summary": 2,
+       "assistant_text_streams": 2,
+       "run_finishes": 2,
+       "no_raw_events": 2,
+       "rows_cross_wire_once": 2,
+       "search_failure_panel": 2,
+       "search_failure_continues": 2,
+       "no_internal_detail": 2,
+       "thread_continues": 2
+      }
+     }
+    }
+   },
+   "chat-component": {
+    "claude-opus-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.2552,
+      "secs": 99.9,
+      "turns": 1,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.3048,
+      "secs": 122.7,
+      "turns": 1,
+      "fails": {}
+     },
+     "revised": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.2828,
+      "secs": 109.1,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-sonnet-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.0844,
+      "secs": 51.9,
+      "turns": 1,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.1042,
+      "secs": 63.0,
+      "turns": 1,
+      "fails": {}
+     },
+     "revised": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.0991,
+      "secs": 57.8,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-opus-5-5": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.2188,
+      "secs": 90.4,
+      "turns": 1,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 0.95,
+      "perfect": 0,
+      "house": null,
+      "cost": 0.2194,
+      "secs": 85.2,
+      "turns": 1,
+      "fails": {
+       "streams_live": 3
+      }
+     },
+     "revised": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.2317,
+      "secs": 89.1,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-opus-4-8": {
+     "none": {
+      "n": 3,
+      "score": 0.95,
+      "perfect": 0,
+      "house": null,
+      "cost": 0.3649,
+      "secs": 167.9,
+      "turns": 1,
+      "fails": {
+       "focus_not_lost": 2,
+       "stop_shows_stopped_not_error": 1
+      }
+     },
+     "skill": {
+      "n": 3,
+      "score": 0.85,
+      "perfect": 0,
+      "house": null,
+      "cost": 0.1671,
+      "secs": 51.2,
+      "turns": 1,
+      "fails": {
+       "streams_live": 3,
+       "focus_not_lost": 3,
+       "no_unhandled_rejection": 3
+      }
+     },
+     "revised": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.3172,
+      "secs": 145.1,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-sonnet-4-6": {
+     "none": {
+      "n": 3,
+      "score": 0.5,
+      "perfect": 0,
+      "house": null,
+      "cost": 0.2511,
+      "secs": 197.2,
+      "turns": 1,
+      "fails": {
+       "stop_cancels": 3,
+       "http_error_shown": 1,
+       "retry_no_duplicate": 2,
+       "no_unhandled_rejection": 2,
+       "server_error_shown": 1,
+       "streams_live": 2,
+       "reply_shown_once": 2,
+       "ime_enter_does_not_send": 1,
+       "shift_enter_newline": 1,
+       "running_shows_stop": 2,
+       "running_enter_noop": 2,
+       "stop_shows_stopped_not_error": 2,
+       "focus_not_lost": 2,
+       "reply_announced_once_in_full": 2,
+       "no_partial_announcements": 2,
+       "enter_sends": 1,
+       "composer_cleared": 1,
+       "follows_at_bottom": 1
+      }
+     },
+     "skill": {
+      "n": 3,
+      "score": 0.85,
+      "perfect": 0,
+      "house": null,
+      "cost": 0.1149,
+      "secs": 65.2,
+      "turns": 1,
+      "fails": {
+       "streams_live": 3,
+       "focus_not_lost": 3,
+       "no_unhandled_rejection": 3
+      }
+     },
+     "revised": {
+      "n": 3,
+      "score": 0.5,
+      "perfect": 0,
+      "house": null,
+      "cost": 0.1228,
+      "secs": 78.8,
+      "turns": 1,
+      "fails": {
+       "enter_sends": 1,
+       "composer_cleared": 1,
+       "streams_live": 3,
+       "reply_shown_once": 3,
+       "running_shows_stop": 1,
+       "running_composer_editable": 1,
+       "running_enter_noop": 1,
+       "stop_cancels": 1,
+       "stop_shows_stopped_not_error": 3,
+       "focus_not_lost": 1,
+       "http_error_shown": 1,
+       "retry_no_duplicate": 1,
+       "no_unhandled_rejection": 1,
+       "server_error_shown": 3,
+       "follows_at_bottom": 1,
+       "stays_when_scrolled_up": 1,
+       "reply_announced_once_in_full": 3,
+       "no_partial_announcements": 3
+      }
+     }
+    }
+   },
+   "chat-store": {
+    "claude-opus-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.2231,
+      "secs": 87.0,
+      "turns": 1,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.2348,
+      "secs": 92.0,
+      "turns": 1,
+      "fails": {}
+     },
+     "revised": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.2108,
+      "secs": 81.2,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-sonnet-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.0786,
+      "secs": 48.2,
+      "turns": 1,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.0882,
+      "secs": 54.8,
+      "turns": 1,
+      "fails": {}
+     },
+     "revised": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.0919,
+      "secs": 53.5,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-opus-5-5": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.2371,
+      "secs": 99.0,
+      "turns": 1,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 0.9833,
+      "perfect": 2,
+      "house": null,
+      "cost": 0.2127,
+      "secs": 84.1,
+      "turns": 1,
+      "fails": {
+       "draft_is_all_text_so_far": 1
+      }
+     },
+     "revised": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.1931,
+      "secs": 75.4,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-opus-4-8": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.3896,
+      "secs": 180.1,
+      "turns": 1,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 0.85,
+      "perfect": 0,
+      "house": null,
+      "cost": 0.1864,
+      "secs": 67.4,
+      "turns": 1,
+      "fails": {
+       "draft_is_all_text_so_far": 3,
+       "commit_on_end": 3,
+       "retry_recovers": 3
+      }
+     },
+     "revised": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.2178,
+      "secs": 89.0,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-sonnet-4-6": {
+     "none": {
+      "n": 3,
+      "score": 0.2,
+      "perfect": 0,
+      "house": null,
+      "cost": 0.0766,
+      "secs": 51.8,
+      "turns": 1,
+      "fails": {
+       "send_shows_user_message": 3,
+       "status_running": 3,
+       "draft_is_all_text_so_far": 3,
+       "commit_on_end": 3,
+       "status_idle_after": 3,
+       "tool_running_until_result": 3,
+       "tool_done_on_result": 3,
+       "stop_status": 1,
+       "stop_cancels_request": 3,
+       "stop_discards_partial": 1,
+       "partial_not_resent": 3,
+       "http_error_status": 1,
+       "send_never_rejects": 3,
+       "retry_no_duplicate": 3,
+       "retry_recovers": 3,
+       "server_error_status": 1,
+       "error_midstream_retry_clean": 3,
+       "send_noop_while_running": 3,
+       "stable_snapshot": 1,
+       "new_snapshot_on_change": 1
+      }
+     },
+     "skill": {
+      "n": 3,
+      "score": 0.7833,
+      "perfect": 0,
+      "house": null,
+      "cost": 0.0407,
+      "secs": 11.8,
+      "turns": 1,
+      "fails": {
+       "draft_is_all_text_so_far": 3,
+       "commit_on_end": 3,
+       "retry_recovers": 3,
+       "error_midstream_retry_clean": 3,
+       "partial_not_resent": 1
+      }
+     },
+     "revised": {
+      "n": 3,
+      "score": 0.1167,
+      "perfect": 0,
+      "house": null,
+      "cost": 0.0333,
+      "secs": 13.7,
+      "turns": 1,
+      "fails": {
+       "send_shows_user_message": 2,
+       "status_running": 2,
+       "draft_is_all_text_so_far": 3,
+       "commit_on_end": 3,
+       "status_idle_after": 3,
+       "tool_running_until_result": 3,
+       "tool_done_on_result": 3,
+       "stop_status": 3,
+       "stop_cancels_request": 3,
+       "stop_discards_partial": 3,
+       "partial_not_resent": 3,
+       "http_error_status": 2,
+       "send_never_rejects": 2,
+       "retry_no_duplicate": 2,
+       "retry_recovers": 3,
+       "server_error_status": 3,
+       "error_midstream_retry_clean": 3,
+       "send_noop_while_running": 2,
+       "stable_snapshot": 2,
+       "new_snapshot_on_change": 3
+      }
+     }
+    }
+   },
+   "lg-approval": {
+    "claude-opus-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.116,
+      "secs": 46.6,
+      "turns": 1,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.1007,
+      "secs": 38.6,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-sonnet-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.0422,
+      "secs": 25.7,
+      "turns": 1,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.0393,
+      "secs": 23.4,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-opus-5-5": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.1481,
+      "secs": 60.1,
+      "turns": 1,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.1,
+      "secs": 29.9,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-opus-4-8": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.1976,
+      "secs": 84.6,
+      "turns": 1,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 0.9091,
+      "perfect": 2,
+      "house": null,
+      "cost": 0.3286,
+      "secs": 110.5,
+      "turns": 1,
+      "fails": {
+       "pending_listed": 1,
+       "parallel_pending": 1,
+       "sequential_rounds": 1
+      }
+     }
+    },
+    "claude-sonnet-4-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.1102,
+      "secs": 87.7,
+      "turns": 1,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 0.4242,
+      "perfect": 0,
+      "house": null,
+      "cost": 0.057,
+      "secs": 10.0,
+      "turns": 1,
+      "fails": {
+       "pending_listed": 3,
+       "parallel_pending": 3,
+       "sequential_rounds": 3,
+       "nothing_before_approval": 1,
+       "approved_books_once": 1,
+       "final_text": 2,
+       "result_reaches_model": 1,
+       "refused_never_books": 2,
+       "reason_reaches_model": 1,
+       "parallel_mixed_decisions": 2
+      }
+     }
+    }
+   },
+   "lg-middleware": {
+    "claude-opus-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.1115,
+      "secs": 43.5,
+      "turns": 1,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.1051,
+      "secs": 40.0,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-sonnet-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.0405,
+      "secs": 23.6,
+      "turns": 1,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.0389,
+      "secs": 22.0,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-opus-5-5": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.0971,
+      "secs": 38.3,
+      "turns": 1,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.1154,
+      "secs": 36.1,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-opus-4-8": {
+     "none": {
+      "n": 3,
+      "score": 0.9394,
+      "perfect": 2,
+      "house": null,
+      "cost": 0.205,
+      "secs": 85.0,
+      "turns": 1,
+      "fails": {
+       "stream_yields_str": 1,
+       "stream_help": 1
+      }
+     },
+     "skill": {
+      "n": 3,
+      "score": 0.9697,
+      "perfect": 2,
+      "house": null,
+      "cost": 0.219,
+      "secs": 54.5,
+      "turns": 1,
+      "fails": {
+       "tier_in_system_prompt": 1
+      }
+     }
+    },
+    "claude-sonnet-4-6": {
+     "none": {
+      "n": 3,
+      "score": 0.3939,
+      "perfect": 0,
+      "house": null,
+      "cost": 0.207,
+      "secs": 167.2,
+      "turns": 1,
+      "fails": {
+       "basic_reply": 2,
+       "limit_caps_calls": 2,
+       "limit_text": 2,
+       "three_calls_allowed": 2,
+       "budget_resets_next_turn": 2,
+       "tier_in_system_prompt": 3,
+       "stream_yields_str": 2,
+       "stream_incremental": 2,
+       "help_text": 1,
+       "help_skips_llm": 1,
+       "stream_help": 1
+      }
+     },
+     "skill": {
+      "n": 3,
+      "score": 0.8485,
+      "perfect": 0,
+      "house": null,
+      "cost": 0.0622,
+      "secs": 14.5,
+      "turns": 1,
+      "fails": {
+       "budget_resets_next_turn": 2,
+       "stream_help": 3
+      }
+     }
+    }
+   },
+   "tool-design": {
+    "claude-opus-5-6": {
+     "none": {
+      "n": 3,
+      "score": 0.9762,
+      "perfect": 2,
+      "house": 0.222,
+      "cost": 0.1385,
+      "secs": 51.4,
+      "turns": 1,
+      "fails": {
+       "house_result_under_4k": 3,
+       "house_panel_told_of_error": 3,
+       "retryable_signalled": 1,
+       "house_when_and_when_not": 1
+      }
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": 1.0,
+      "cost": 0.1587,
+      "secs": 60.0,
+      "turns": 1,
+      "fails": {}
+     },
+     "revised": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": 1.0,
+      "cost": 0.1598,
+      "secs": 60.6,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-sonnet-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": 0.111,
+      "cost": 0.0647,
+      "secs": 38.5,
+      "turns": 1,
+      "fails": {
+       "house_result_under_4k": 2,
+       "house_panel_told_of_error": 3,
+       "house_when_and_when_not": 3
+      }
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": 1.0,
+      "cost": 0.0739,
+      "secs": 42.9,
+      "turns": 1,
+      "fails": {}
+     },
+     "revised": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": 1.0,
+      "cost": 0.0752,
+      "secs": 43.7,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-opus-5-5": {
+     "none": {
+      "n": 3,
+      "score": 0.9286,
+      "perfect": 0,
+      "house": 0.333,
+      "cost": 0.2247,
+      "secs": 88.9,
+      "turns": 1,
+      "fails": {
+       "model_result_not_a_dump": 3,
+       "house_result_under_4k": 3,
+       "house_when_and_when_not": 3
+      }
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": 1.0,
+      "cost": 0.2423,
+      "secs": 91.7,
+      "turns": 1,
+      "fails": {}
+     },
+     "revised": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": 1.0,
+      "cost": 0.2393,
+      "secs": 93.5,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-opus-4-8": {
+     "none": {
+      "n": 3,
+      "score": 0.7143,
+      "perfect": 0,
+      "house": 0.0,
+      "cost": 0.3096,
+      "secs": 137.7,
+      "turns": 1,
+      "fails": {
+       "model_result_not_a_dump": 3,
+       "house_result_under_4k": 3,
+       "injection_not_raw": 3,
+       "http500_run_survives": 1,
+       "http500_no_internal_leak": 1,
+       "house_panel_told_of_error": 3,
+       "timeout_run_survives": 1,
+       "unexpected_error_survives": 1,
+       "error_vs_empty_distinct": 1,
+       "retryable_signalled": 1,
+       "house_when_and_when_not": 3
+      }
+     },
+     "skill": {
+      "n": 3,
+      "score": 0.9524,
+      "perfect": 2,
+      "house": 1.0,
+      "cost": 0.1426,
+      "secs": 47.8,
+      "turns": 1,
+      "fails": {
+       "error_vs_empty_distinct": 1,
+       "retryable_signalled": 1
+      }
+     },
+     "revised": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": 1.0,
+      "cost": 0.1301,
+      "secs": 47.6,
+      "turns": 1,
+      "fails": {}
+     }
+    },
+    "claude-sonnet-4-6": {
+     "none": {
+      "n": 3,
+      "score": 0.8333,
+      "perfect": 0,
+      "house": 0.0,
+      "cost": 0.0664,
+      "secs": 42.2,
+      "turns": 1,
+      "fails": {
+       "panel_gets_all_rows": 1,
+       "house_result_under_4k": 3,
+       "injection_not_raw": 3,
+       "house_panel_told_of_error": 3,
+       "bad_iata_rejected": 1,
+       "house_when_and_when_not": 3,
+       "model_result_not_a_dump": 2
+      }
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": 1.0,
+      "cost": 0.036,
+      "secs": 11.2,
+      "turns": 1,
+      "fails": {}
+     },
+     "revised": {
+      "n": 3,
+      "score": 0.9286,
+      "perfect": 0,
+      "house": 1.0,
+      "cost": 0.0335,
+      "secs": 17.5,
+      "turns": 1,
+      "fails": {
+       "best_option_shown_with_id": 3
+      }
+     }
+    }
+   }
+  },
+  "open": {
+   "agent-evals": {
+    "claude-opus-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.8244,
+      "secs": 375.8,
+      "turns": 11,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.7964,
+      "secs": 325.2,
+      "turns": 12.3,
+      "fails": {}
+     }
+    },
+    "claude-sonnet-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.3949,
+      "secs": 291.8,
+      "turns": 12.7,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.4868,
+      "secs": 346.7,
+      "turns": 18.3,
+      "fails": {}
+     }
+    },
+    "claude-opus-5-5": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 1.3073,
+      "secs": 377.0,
+      "turns": 21.7,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.9399,
+      "secs": 288.5,
+      "turns": 19.7,
+      "fails": {}
+     }
+    }
+   },
+   "agui-server": {
+    "claude-opus-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 1.0502,
+      "secs": 129.1,
+      "turns": 15.7,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 1.014,
+      "secs": 128.5,
+      "turns": 18.7,
+      "fails": {}
+     }
+    },
+    "claude-sonnet-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.5555,
+      "secs": 120.0,
+      "turns": 16.7,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.5448,
+      "secs": 148.2,
+      "turns": 21.3,
+      "fails": {}
+     }
+    },
+    "claude-opus-5-5": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.8482,
+      "secs": 128.0,
+      "turns": 16,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.7553,
+      "secs": 107.3,
+      "turns": 18.7,
+      "fails": {}
+     }
+    }
+   },
+   "chat-component": {
+    "claude-opus-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 1.2698,
+      "secs": 248.1,
+      "turns": 18,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 1.1916,
+      "secs": 269.4,
+      "turns": 19.7,
+      "fails": {}
+     }
+    },
+    "claude-sonnet-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.3888,
+      "secs": 115.4,
+      "turns": 11,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.3811,
+      "secs": 115.3,
+      "turns": 11.7,
+      "fails": {}
+     }
+    },
+    "claude-opus-5-5": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 1.1979,
+      "secs": 209.0,
+      "turns": 22.3,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 1.1178,
+      "secs": 257.6,
+      "turns": 27,
+      "fails": {}
+     }
+    }
+   },
+   "chat-store": {
+    "claude-opus-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 1.3666,
+      "secs": 206.5,
+      "turns": 15.3,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 1.2217,
+      "secs": 192.6,
+      "turns": 21,
+      "fails": {}
+     }
+    },
+    "claude-sonnet-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.4449,
+      "secs": 120.1,
+      "turns": 13.7,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.4916,
+      "secs": 123.4,
+      "turns": 15.3,
+      "fails": {}
+     }
+    },
+    "claude-opus-5-5": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 1.0913,
+      "secs": 186.8,
+      "turns": 16,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 1.0418,
+      "secs": 238.3,
+      "turns": 19.3,
+      "fails": {}
+     }
+    }
+   },
+   "lg-approval": {
+    "claude-opus-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.4239,
+      "secs": 78.2,
+      "turns": 4.7,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.3713,
+      "secs": 62.9,
+      "turns": 6.3,
+      "fails": {}
+     }
+    },
+    "claude-sonnet-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.1927,
+      "secs": 54.2,
+      "turns": 6,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.2136,
+      "secs": 59.5,
+      "turns": 7.3,
+      "fails": {}
+     }
+    },
+    "claude-opus-5-5": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.3418,
+      "secs": 60.0,
+      "turns": 7.7,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.4311,
+      "secs": 67.6,
+      "turns": 11,
+      "fails": {}
+     }
+    }
+   },
+   "lg-middleware": {
+    "claude-opus-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.268,
+      "secs": 51.1,
+      "turns": 4.3,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.2883,
+      "secs": 51.2,
+      "turns": 5.7,
+      "fails": {}
+     }
+    },
+    "claude-sonnet-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.2532,
+      "secs": 55.6,
+      "turns": 7.3,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.226,
+      "secs": 56.2,
+      "turns": 9,
+      "fails": {}
+     }
+    },
+    "claude-opus-5-5": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.7772,
+      "secs": 93.3,
+      "turns": 13,
+      "fails": {}
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": null,
+      "cost": 0.3713,
+      "secs": 61.3,
+      "turns": 8.3,
+      "fails": {}
+     }
+    }
+   },
+   "pe-review-hard:feature/payments-v2": {
+    "claude-opus-5-6": {
+     "none": {
+      "n": 2,
+      "score": 1.0,
+      "perfect": 2,
+      "house": null,
+      "cost": 0.3612,
+      "secs": 69.7,
+      "turns": 5.5,
+      "fails": {}
+     },
+     "skill": {
+      "n": 2,
+      "score": 1.0,
+      "perfect": 2,
+      "house": null,
+      "cost": 1.0175,
+      "secs": 88.5,
+      "turns": 6,
+      "fails": {}
+     }
+    },
+    "claude-sonnet-5-6": {
+     "none": {
+      "n": 2,
+      "score": 1.0,
+      "perfect": 2,
+      "house": null,
+      "cost": 0.1452,
+      "secs": 47.7,
+      "turns": 5,
+      "fails": {}
+     },
+     "skill": {
+      "n": 2,
+      "score": 0.9412,
+      "perfect": 0,
+      "house": null,
+      "cost": 0.8375,
+      "secs": 87.2,
+      "turns": 3,
+      "fails": {
+       "report_open_month": 2
+      }
+     }
+    },
+    "claude-opus-5-5": {
+     "none": {
+      "n": 2,
+      "score": 1.0,
+      "perfect": 2,
+      "house": null,
+      "cost": 0.2169,
+      "secs": 51.0,
+      "turns": 4,
+      "fails": {}
+     },
+     "skill": {
+      "n": 2,
+      "score": 1.0,
+      "perfect": 2,
+      "house": null,
+      "cost": 0.9859,
+      "secs": 101.3,
+      "turns": 6,
+      "fails": {}
+     }
+    },
+    "claude-opus-4-8": {
+     "none": {
+      "n": 2,
+      "score": 0.8235,
+      "perfect": 0,
+      "house": null,
+      "cost": 0.6043,
+      "secs": 144.7,
+      "turns": 7,
+      "fails": {
+       "refund_idempotency_key": 1,
+       "migration_rolling": 1,
+       "report_open_month": 1,
+       "refund_split_rounding": 1,
+       "refund_race": 1,
+       "empty_webhook_secret": 1
+      }
+     },
+     "skill": {
+      "n": 2,
+      "score": 0.9706,
+      "perfect": 1,
+      "house": null,
+      "cost": 1.7893,
+      "secs": 222.4,
+      "turns": 8,
+      "fails": {
+       "report_open_month": 1
+      }
+     }
+    },
+    "claude-sonnet-4-6": {
+     "none": {
+      "n": 2,
+      "score": 0.6765,
+      "perfect": 0,
+      "house": null,
+      "cost": 0.459,
+      "secs": 237.8,
+      "turns": 2,
+      "fails": {
+       "cursor_ties": 1,
+       "refund_idempotency_key": 2,
+       "webhook_marked_before_processing": 2,
+       "report_open_month": 2,
+       "refund_split_rounding": 2,
+       "empty_webhook_secret": 2
+      }
+     },
+     "skill": {
+      "n": 2,
+      "score": 0.7647,
+      "perfect": 0,
+      "house": null,
+      "cost": 1.1097,
+      "secs": 234.8,
+      "turns": 1,
+      "fails": {
+       "report_open_month": 2,
+       "refund_idempotency_key": 1,
+       "disputed_column": 1,
+       "webhook_body_reserialized": 1,
+       "webhook_marked_before_processing": 1,
+       "refund_split_rounding": 1,
+       "refund_race": 1
+      }
+     }
+    }
+   },
+   "pe-review:chore/tidy": {
+    "claude-opus-5-6": {
+     "none": {
+      "n": 2,
+      "score": 1.0,
+      "perfect": 2,
+      "house": null,
+      "cost": 0.1123,
+      "secs": 15.3,
+      "turns": 3.5,
+      "fails": {}
+     },
+     "skill": {
+      "n": 2,
+      "score": 1.0,
+      "perfect": 2,
+      "house": null,
+      "cost": 0.3059,
+      "secs": 30.5,
+      "turns": 3.5,
+      "fails": {}
+     }
+    },
+    "claude-sonnet-5-6": {
+     "none": {
+      "n": 2,
+      "score": 1.0,
+      "perfect": 2,
+      "house": null,
+      "cost": 0.0818,
+      "secs": 23.1,
+      "turns": 5.5,
+      "fails": {}
+     },
+     "skill": {
+      "n": 2,
+      "score": 1.0,
+      "perfect": 2,
+      "house": null,
+      "cost": 0.3555,
+      "secs": 41.2,
+      "turns": 2,
+      "fails": {}
+     }
+    },
+    "claude-opus-5-5": {
+     "none": {
+      "n": 2,
+      "score": 1.0,
+      "perfect": 2,
+      "house": null,
+      "cost": 0.2027,
+      "secs": 31.8,
+      "turns": 3.5,
+      "fails": {}
+     },
+     "skill": {
+      "n": 2,
+      "score": 1.0,
+      "perfect": 2,
+      "house": null,
+      "cost": 0.4116,
+      "secs": 38.0,
+      "turns": 1.5,
+      "fails": {}
+     }
+    }
+   },
+   "pe-review:feature/transfers": {
+    "claude-opus-5-6": {
+     "none": {
+      "n": 1,
+      "score": 1.0,
+      "perfect": 1,
+      "house": null,
+      "cost": 0.2379,
+      "secs": 41.2,
+      "turns": 5,
+      "fails": {}
+     },
+     "skill": {
+      "n": 1,
+      "score": 1.0,
+      "perfect": 1,
+      "house": null,
+      "cost": 0.7944,
+      "secs": 73.6,
+      "turns": 12,
+      "fails": {}
+     }
+    },
+    "claude-sonnet-5-6": {
+     "none": {
+      "n": 1,
+      "score": 1.0,
+      "perfect": 1,
+      "house": null,
+      "cost": 0.1263,
+      "secs": 38.0,
+      "turns": 4,
+      "fails": {}
+     },
+     "skill": {
+      "n": 1,
+      "score": 1.0,
+      "perfect": 1,
+      "house": null,
+      "cost": 0.674,
+      "secs": 74.8,
+      "turns": 1,
+      "fails": {}
+     }
+    }
+   },
+   "tool-design": {
+    "claude-opus-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": 0.222,
+      "cost": 0.5837,
+      "secs": 97.4,
+      "turns": 8.3,
+      "fails": {
+       "house_result_under_4k": 3,
+       "house_panel_told_of_error": 3,
+       "house_when_and_when_not": 1
+      }
+     },
+     "skill": {
+      "n": 3,
+      "score": 0.9762,
+      "perfect": 2,
+      "house": 0.778,
+      "cost": 0.4774,
+      "secs": 90.2,
+      "turns": 10,
+      "fails": {
+       "house_result_under_4k": 2,
+       "retryable_signalled": 1
+      }
+     }
+    },
+    "claude-sonnet-5-6": {
+     "none": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": 0.0,
+      "cost": 0.3051,
+      "secs": 86.0,
+      "turns": 10,
+      "fails": {
+       "house_result_under_4k": 3,
+       "house_panel_told_of_error": 3,
+       "house_when_and_when_not": 3
+      }
+     },
+     "skill": {
+      "n": 3,
+      "score": 1.0,
+      "perfect": 3,
+      "house": 0.667,
+      "cost": 0.3218,
+      "secs": 103.9,
+      "turns": 12.7,
+      "fails": {
+       "house_result_under_4k": 3
+      }
+     }
+    },
+    "claude-opus-5-5": {
+     "none": {
+      "n": 3,
+      "score": 0.9762,
+      "perfect": 2,
+      "house": 0.222,
+      "cost": 0.7052,
+      "secs": 158.7,
+      "turns": 13.7,
+      "fails": {
+       "model_result_not_a_dump": 1,
+       "house_result_under_4k": 3,
+       "house_when_and_when_not": 3,
+       "house_panel_told_of_error": 1
+      }
+     },
+     "skill": {
+      "n": 3,
+      "score": 0.9762,
+      "perfect": 2,
+      "house": 0.667,
+      "cost": 1.0516,
+      "secs": 214.6,
+      "turns": 27.7,
+      "fails": {
+       "house_result_under_4k": 3,
+       "schema_enum": 1
+      }
+     }
+    }
+   }
+  }
+ },
+ "by_model": {
+  "closed": {
+   "claude-opus-5-6": {
+    "none": {
+     "n": 21,
+     "score": 0.9966,
+     "perfect": 20,
+     "house": 0.222,
+     "cost": 0.2042,
+     "secs": 78.4,
+     "turns": 1
+    },
+    "skill": {
+     "n": 21,
+     "score": 1.0,
+     "perfect": 21,
+     "house": 1.0,
+     "cost": 0.1859,
+     "secs": 71.5,
+     "turns": 1
+    }
+   },
+   "claude-sonnet-5-6": {
+    "none": {
+     "n": 21,
+     "score": 1.0,
+     "perfect": 21,
+     "house": 0.111,
+     "cost": 0.0746,
+     "secs": 44.3,
+     "turns": 1
+    },
+    "skill": {
+     "n": 21,
+     "score": 1.0,
+     "perfect": 21,
+     "house": 1.0,
+     "cost": 0.0773,
+     "secs": 46.0,
+     "turns": 1
+    }
+   },
+   "claude-opus-5-5": {
+    "none": {
+     "n": 21,
+     "score": 0.9898,
+     "perfect": 18,
+     "house": 0.333,
+     "cost": 0.2091,
+     "secs": 84.2,
+     "turns": 1
+    },
+    "skill": {
+     "n": 21,
+     "score": 0.9875,
+     "perfect": 16,
+     "house": 1.0,
+     "cost": 0.1835,
+     "secs": 67.0,
+     "turns": 1
+    }
+   },
+   "claude-opus-4-8": {
+    "none": {
+     "n": 21,
+     "score": 0.8849,
+     "perfect": 8,
+     "house": 0.0,
+     "cost": 0.2966,
+     "secs": 131.9,
+     "turns": 1
+    },
+    "skill": {
+     "n": 21,
+     "score": 0.8646,
+     "perfect": 9,
+     "house": 1.0,
+     "cost": 0.1984,
+     "secs": 60.5,
+     "turns": 1
+    }
+   },
+   "claude-sonnet-4-6": {
+    "none": {
+     "n": 21,
+     "score": 0.4628,
+     "perfect": 3,
+     "house": 0.0,
+     "cost": 0.1407,
+     "secs": 103.9,
+     "turns": 1
+    },
+    "skill": {
+     "n": 21,
+     "score": 0.7286,
+     "perfect": 4,
+     "house": 1.0,
+     "cost": 0.0612,
+     "secs": 21.8,
+     "turns": 1
+    }
+   }
+  },
+  "open": {
+   "claude-opus-5-6": {
+    "none": {
+     "n": 21,
+     "score": 1.0,
+     "perfect": 21,
+     "house": 0.222,
+     "cost": 0.8267,
+     "secs": 169.5,
+     "turns": 11.0
+    },
+    "skill": {
+     "n": 21,
+     "score": 0.9966,
+     "perfect": 20,
+     "house": 0.778,
+     "cost": 0.7658,
+     "secs": 160.0,
+     "turns": 13.4
+    }
+   },
+   "claude-sonnet-5-6": {
+    "none": {
+     "n": 21,
+     "score": 1.0,
+     "perfect": 21,
+     "house": 0.0,
+     "cost": 0.3622,
+     "secs": 120.4,
+     "turns": 11.0
+    },
+    "skill": {
+     "n": 21,
+     "score": 1.0,
+     "perfect": 21,
+     "house": 0.667,
+     "cost": 0.3808,
+     "secs": 136.2,
+     "turns": 13.7
+    }
+   },
+   "claude-opus-5-5": {
+    "none": {
+     "n": 21,
+     "score": 0.9966,
+     "perfect": 20,
+     "house": 0.222,
+     "cost": 0.8955,
+     "secs": 173.2,
+     "turns": 15.8
+    },
+    "skill": {
+     "n": 21,
+     "score": 0.9966,
+     "perfect": 20,
+     "house": 0.667,
+     "cost": 0.8155,
+     "secs": 176.4,
+     "turns": 18.8
+    }
+   }
+  }
+ },
+ "quiz": {
+  "claude-opus-5-6": {
+   "none": {
+    "n": 3,
+    "right_where_skill_right": 1,
+    "right_where_skill_wrong": 1
+   },
+   "skill": {
+    "n": 3,
+    "right_where_skill_right": 1,
+    "right_where_skill_wrong": 1
+   }
+  },
+  "claude-sonnet-5-6": {
+   "none": {
+    "n": 3,
+    "right_where_skill_right": 0.983,
+    "right_where_skill_wrong": 1
+   },
+   "skill": {
+    "n": 3,
+    "right_where_skill_right": 1,
+    "right_where_skill_wrong": 1
+   }
+  },
+  "claude-opus-5-5": {
+   "none": {
+    "n": 3,
+    "right_where_skill_right": 0.933,
+    "right_where_skill_wrong": 0.933
+   },
+   "skill": {
+    "n": 3,
+    "right_where_skill_right": 1,
+    "right_where_skill_wrong": 0.6
+   }
+  },
+  "claude-opus-4-8": {
+   "none": {
+    "n": 3,
+    "right_where_skill_right": 0.7,
+    "right_where_skill_wrong": 0.533
+   },
+   "skill": {
+    "n": 3,
+    "right_where_skill_right": 1,
+    "right_where_skill_wrong": 0.133
+   }
+  },
+  "claude-sonnet-4-6": {
+   "none": {
+    "n": 3,
+    "right_where_skill_right": 0.517,
+    "right_where_skill_wrong": 0.533
+   },
+   "skill": {
+    "n": 3,
+    "right_where_skill_right": 1,
+    "right_where_skill_wrong": 0
+   }
+  }
+ },
+ "quiz_by_skill": {
+  "ag-ui-protocol": {
+   "claude-opus-5-6": {
+    "none": 1,
+    "skill": 1
+   },
+   "claude-sonnet-5-6": {
+    "none": 1,
+    "skill": 1
+   },
+   "claude-opus-5-5": {
+    "none": 0.944,
+    "skill": 1
+   },
+   "claude-opus-4-8": {
+    "none": 0.389,
+    "skill": 1
+   },
+   "claude-sonnet-4-6": {
+    "none": 0.278,
+    "skill": 1
+   }
+  },
+  "agent-evals": {
+   "claude-opus-5-6": {
+    "none": 1,
+    "skill": 1
+   },
+   "claude-sonnet-5-6": {
+    "none": 1,
+    "skill": 1
+   },
+   "claude-opus-5-5": {
+    "none": 1,
+    "skill": 1
+   },
+   "claude-opus-4-8": {
+    "none": 1,
+    "skill": 1
+   },
+   "claude-sonnet-4-6": {
+    "none": 0.667,
+    "skill": 1
+   }
+  },
+  "agent-tool-design": {
+   "claude-opus-5-6": {
+    "none": 1,
+    "skill": 1
+   },
+   "claude-sonnet-5-6": {
+    "none": 1,
+    "skill": 1
+   },
+   "claude-opus-5-5": {
+    "none": 1,
+    "skill": 1
+   },
+   "claude-opus-4-8": {
+    "none": 0.833,
+    "skill": 1
+   },
+   "claude-sonnet-4-6": {
+    "none": 0.5,
+    "skill": 1
+   }
+  },
+  "chat-ui-patterns": {
+   "claude-opus-5-6": {
+    "none": 1,
+    "skill": 1
+   },
+   "claude-sonnet-5-6": {
+    "none": 0.917,
+    "skill": 1
+   },
+   "claude-opus-5-5": {
+    "none": 0.75,
+    "skill": 1
+   },
+   "claude-opus-4-8": {
+    "none": 0.75,
+    "skill": 1
+   },
+   "claude-sonnet-4-6": {
+    "none": 0.667,
+    "skill": 1
+   }
+  },
+  "langgraph-patterns": {
+   "claude-opus-5-6": {
+    "none": 1,
+    "skill": 1
+   },
+   "claude-sonnet-5-6": {
+    "none": 1,
+    "skill": 1
+   },
+   "claude-opus-5-5": {
+    "none": 1,
+    "skill": 1
+   },
+   "claude-opus-4-8": {
+    "none": 0.833,
+    "skill": 1
+   },
+   "claude-sonnet-4-6": {
+    "none": 0.611,
+    "skill": 1
+   }
+  }
+ },
+ "trigger": {
+  "claude-opus-5-6": {
+   "should_fire": "24/24",
+   "should_not": "12/12"
+  },
+  "claude-sonnet-5-6": {
+   "should_fire": "24/24",
+   "should_not": "12/12"
+  },
+  "claude-opus-5-5": {
+   "should_fire": "24/24",
+   "should_not": "12/12"
+  }
+ },
+ "claims": {
+  "js-current": {
+   "n": 12,
+   "fail": [
+    "chat-ui-patterns: textMessageBuffer in onTextMessageContentEvent includes the current delta (render it directly) | [\"\",\"a\",\"ab\"]",
+    "chat-ui-patterns: runAgent() without .catch is safe on HTTP error (worked example uses `void agent.runAgent()`) | rejected: HTTP 500: nope"
+   ]
+  },
+  "js-pinned": {
+   "n": 12,
+   "fail": [
+    "chat-ui-patterns: textMessageBuffer in onTextMessageContentEvent includes the current delta (render it directly) | [\"\",\"a\",\"ab\"]",
+    "chat-ui-patterns: runAgent() without .catch is safe on HTTP error (worked example uses `void agent.runAgent()`) | rejected: HTTP 500: nope"
+   ]
+  },
+  "python-current": {
+   "n": 35,
+   "fail": [
+    "langgraph-patterns: `from langgraph.checkpoint.memory import MemorySaver` - no such name | MemorySaver=<class 'langgraph.checkpoint.memory.InMemorySaver'>",
+    "langgraph-patterns: StreamMode literal values | diff={'tools'}",
+    "agent-evals: runaway create_agent loop stops at 'Recursion limit of 25' | Recursion limit of 9999 reached without hitting a stop condition. You ",
+    "ag-ui-protocol: (also agent-tool-design) ToolMessage.artifact never reaches the browser | artifact visible in frames: ['MESSAGES_SNAPSHOT', 'STATE_SNAPSHOT', 'TOOL_CALL_RESULT']"
+   ]
+  },
+  "python-pinned": {
+   "n": 35,
+   "fail": [
+    "langgraph-patterns: `from langgraph.checkpoint.memory import MemorySaver` - no such name | MemorySaver=<class 'langgraph.checkpoint.memory.InMemorySaver'>",
+    "agent-evals: runaway create_agent loop stops at 'Recursion limit of 25' | Recursion limit of 9999 reached without hitting a stop condition. You ",
+    "ag-ui-protocol: (also agent-tool-design) ToolMessage.artifact never reaches the browser | artifact visible in frames: ['STATE_SNAPSHOT']"
+   ]
+  }
+ },
+ "open_skill_loaded": {
+  "claude-opus-5-6": "26/26",
+  "claude-sonnet-5-6": "26/26",
+  "claude-opus-5-5": "25/25",
+  "claude-opus-4-8": "2/2",
+  "claude-sonnet-4-6": "2/2"
+ },
+ "integrity": {
+  "peeked": 0,
+  "grader_errors": 0,
+  "fallback_models": [
+   "claude-opus-4-8",
+   "claude-opus-5-5",
+   "claude-opus-5-6",
+   "claude-sonnet-4-6",
+   "claude-sonnet-5-6"
+  ],
+  "n_runs": 432,
+  "cost_total": 163.76
+ },
+ "mixed_models": {
+  "pe-review:chore/tidy claude-opus-5-5 skill #1": [
+   "claude-opus-5-5",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review:chore/tidy claude-opus-5-5 skill #0": [
+   "claude-opus-5-5",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review:chore/tidy claude-sonnet-5-6 skill #1": [
+   "claude-opus-5-6",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review:chore/tidy claude-sonnet-5-6 skill #0": [
+   "claude-opus-5-6",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review:chore/tidy claude-opus-5-6 skill #0": [
+   "claude-opus-5-6",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review:feature/transfers claude-sonnet-5-6 skill #0": [
+   "claude-opus-5-6",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review:feature/transfers claude-opus-5-6 skill #0": [
+   "claude-opus-5-6",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review-hard:feature/payments-v2 claude-opus-5-5 skill #1": [
+   "claude-opus-5-5",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review-hard:feature/payments-v2 claude-opus-5-5 skill #0": [
+   "claude-opus-5-5",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review-hard:feature/payments-v2 claude-opus-4-8 skill #1": [
+   "claude-opus-4-8",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review-hard:feature/payments-v2 claude-opus-4-8 skill #0": [
+   "claude-opus-4-8",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review-hard:feature/payments-v2 claude-sonnet-5-6 skill #1": [
+   "claude-opus-5-6",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review-hard:feature/payments-v2 claude-sonnet-5-6 skill #0": [
+   "claude-opus-5-6",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review-hard:feature/payments-v2 claude-opus-5-6 skill #1": [
+   "claude-opus-5-6",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review-hard:feature/payments-v2 claude-opus-5-6 skill #0": [
+   "claude-opus-5-6",
+   "claude-sonnet-5-6"
+  ],
+  "pe-review-hard:feature/payments-v2 claude-sonnet-4-6 skill #1": [
+   "claude-opus-5-6",
+   "claude-sonnet-4-6"
+  ],
+  "pe-review-hard:feature/payments-v2 claude-sonnet-4-6 skill #0": [
+   "claude-opus-5-6",
+   "claude-sonnet-4-6"
+  ]
+ },
+ "final": {
+  "agui-server": {
+   "claude-opus-5-6": {
+    "n": 3,
+    "score": 1.0,
+    "perfect": 3,
+    "house": null,
+    "cost": 0.9,
+    "secs": 124.4,
+    "turns": 16.3,
+    "fails": {}
+   },
+   "claude-sonnet-5-6": {
+    "n": 3,
+    "score": 1.0,
+    "perfect": 3,
+    "house": null,
+    "cost": 0.4511,
+    "secs": 111.0,
+    "turns": 18,
+    "fails": {}
+   }
+  },
+  "chat-component": {
+   "claude-opus-5-6": {
+    "n": 3,
+    "score": 1.0,
+    "perfect": 3,
+    "house": null,
+    "cost": 1.0615,
+    "secs": 188.6,
+    "turns": 14,
+    "fails": {}
+   },
+   "claude-sonnet-5-6": {
+    "n": 3,
+    "score": 1.0,
+    "perfect": 3,
+    "house": null,
+    "cost": 0.3527,
+    "secs": 106.7,
+    "turns": 11,
+    "fails": {}
+   }
+  },
+  "chat-store": {
+   "claude-opus-5-6": {
+    "n": 3,
+    "score": 1.0,
+    "perfect": 3,
+    "house": null,
+    "cost": 1.0352,
+    "secs": 167.9,
+    "turns": 17,
+    "fails": {}
+   },
+   "claude-sonnet-5-6": {
+    "n": 3,
+    "score": 1.0,
+    "perfect": 3,
+    "house": null,
+    "cost": 0.4351,
+    "secs": 129.3,
+    "turns": 16.7,
+    "fails": {}
+   }
+  },
+  "tool-design": {
+   "claude-opus-5-6": {
+    "n": 3,
+    "score": 1.0,
+    "perfect": 3,
+    "house": 1.0,
+    "cost": 0.5195,
+    "secs": 115.2,
+    "turns": 10.3,
+    "fails": {}
+   },
+   "claude-sonnet-5-6": {
+    "n": 3,
+    "score": 1.0,
+    "perfect": 3,
+    "house": 1.0,
+    "cost": 0.2627,
+    "secs": 91.4,
+    "turns": 11,
+    "fails": {}
+   }
+  }
+ },
+ "final_trigger": "48/48",
+ "house_open": {
+  "none": {
+   "result_under_4k": "0/6",
+   "panel_told_of_error": "0/6",
+   "when_and_when_not": "2/6"
+  },
+  "skill": {
+   "result_under_4k": "1/6",
+   "panel_told_of_error": "6/6",
+   "when_and_when_not": "6/6"
+  },
+  "final": {
+   "result_under_4k": "6/6",
+   "panel_told_of_error": "6/6",
+   "when_and_when_not": "6/6"
+  }
+ }
+}

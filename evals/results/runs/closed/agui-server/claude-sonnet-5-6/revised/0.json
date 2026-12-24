@@ -1,0 +1,41 @@
+{
+ "mode": "closed",
+ "task": "agui-server",
+ "skill": "ag-ui-protocol",
+ "model": "claude-sonnet-5-6",
+ "cond": "revised",
+ "rep": 0,
+ "cost": 0.09552290000000001,
+ "turns": 1,
+ "secs": 53.8,
+ "out_tokens": 8496,
+ "models_used": [
+  "claude-sonnet-5-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "auth_401": true,
+  "auth_ok": true,
+  "panel_event_full_rows": true,
+  "llm_sees_short_summary": true,
+  "assistant_text_streams": true,
+  "run_finishes": true,
+  "no_raw_events": true,
+  "rows_cross_wire_once": true,
+  "search_failure_panel": true,
+  "search_failure_continues": true,
+  "no_internal_detail": true,
+  "thread_continues": true
+ },
+ "notes": {
+  "panel_event_full_rows": "[200, 11741, 1, ['RUN_STARTED', 'TOOL_CALL_START', 'TOOL_CALL_END', 'CUSTOM', 'TOOL_CALL_RESULT', 'TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_END', 'RUN_FINISHED']]",
+  "thread_continues": "['one', 'two']"
+ },
+ "submission": "import logging\nfrom collections.abc import AsyncIterator\n\nfrom ag_ui.core import EventType, RunAgentInput, RunErrorEvent, UserMessage\nfrom ag_ui.encoder import EventEncoder\nfrom ag_ui_langgraph import LangGraphAgent\nfrom ag_ui_langgraph.utils import langchain_messages_to_agui\nfrom fastapi import Depends, FastAPI, Header, HTTPException, Request\nfrom fastapi.responses import StreamingResponse\nfrom langchain.agents import create_agent\nfrom langchain_core.callbacks import adispatch_custom_event\nfrom langchain_core.tools import tool\nfrom langgraph.checkpoint.memory import InMemorySaver\n\nlogger = logging.getLogger(__name__)\n\nSYSTEM_PROMPT = (\n    \"You are a hotel search assistant. Use search_hotels to find hotels in a city. \"\n    \"The user sees the full results in a results panel, so reply briefly and do not \"\n    \"try to list every hotel. If a search fails, say so and offer to try again.\"\n)\n\n# Events the React app has no use for. The snapshots would also re-send history.\nDROPPED_EVENTS = {\n    EventType.RAW,\n    EventType.STATE_SNAPSHOT,\n    EventType.STATE_DELTA,\n    EventType.MESSAGES_SNAPSHOT,\n    EventType.STEP_STARTED,\n    EventType.STEP_FINISHED,\n}\nTOOL_CALL_EVENTS = {\n    EventType.TOOL_CALL_START,\n    EventType.TOOL_CALL_ARGS,\n    EventType.TOOL_CALL_END,\n}\n\n\nclass LeanAgent(LangGraphAgent):\n    async def run(self, input: RunAgentInput) -> AsyncIterator:\n        ended_tool_calls: set[str] = set()\n        try:\n            prepared = await self._with_server_history(input)\n            async for event in super().run(prepared):\n                if event.type in DROPPED_EVENTS:\n                    continue\n                if event.type in TOOL_CALL_EVENTS:\n                    # Never send the same tool call twice.\n                    if event.tool_call_id in ended_tool_calls:\n                        continue\n                    if event.type == EventType.TOOL_CALL_END:\n                        ended_tool_calls.add(event.tool_call_id)\n                # raw_event duplicates the payload (including every hotel row).\n                event.raw_event = None\n                if event.type == EventType.RUN_ERROR:\n                    event.message = \"The request could not be completed.\"\n                yield event\n        except Exception:\n            logger.exception(\"Agent run failed\")\n            yield RunErrorEvent(\n                type=EventType.RUN_ERROR,\n                message=\"The request could not be completed.\",\n            )\n\n    async def _with_server_history(self, input: RunAgentInput) -> RunAgentInput:\n        \"\"\"Use the checkpoint as the history and take only new user turns from the client.\n\n        Ids the client built from the stream need not match the checkpointed ones,\n        which would otherwise duplicate messages in the conversation.\n        \"\"\"\n        config = {\"configurable\": {\"thread_id\": input.thread_id}}\n        snapshot = await self.graph.aget_state(config)\n        stored = snapshot.values.get(\"messages\", [])\n        stored_ids = {message.id for message in stored}\n\n        new_messages = []\n        for message in reversed(input.messages):\n            if not isinstance(message, UserMessage) or message.id in stored_ids:\n                break\n            new_messages.append(message)\n        new_messages.reverse()\n\n        history = langchain_messages_to_agui(stored)\n        return input.model_copy(update={\"messages\": [*history, *new_messages]})\n\n\ndef create_app(model, hotel_api, verify_token) -> FastAPI:\n    @tool\n    async def search_hotels(city: str) -> str:\n        \"\"\"Search for hotels in a city. Full results are shown to the user.\"\"\"\n        try:\n            hotels = list(await hotel_api.search(city))\n        except Exception as exc:\n            logger.exception(\"Hotel search failed\")\n            code = \"timeout\" if isinstance(exc, TimeoutError) else \"search_failed\"\n            await adispatch_custom_event(\n                \"hotel_results\", {\"city\": city, \"hotels\": [], \"error\": code}\n            )\n            return f\"Hotel search failed ({code}). No results are available.\"[:499]\n\n        await adispatch_custom_event(\"hotel_results\", {\"city\": city, \"hotels\": hotels})\n\n        summary = f\"Found {len(hotels)} hotels in {city[:80]}.\"\n        names = [str(row[\"name\"])[:60] for row in hotels[:5] if row.get(\"name\")]\n        if names:\n            summary += f\" Examples: {', '.join(names)}.\"\n        summary += \" The full list is shown in the results panel.\"\n        return summary[:499]\n\n    graph = create_agent(\n        model,\n        tools=[search_hotels],\n        system_prompt=SYSTEM_PROMPT,\n        checkpointer=InMemorySaver(),\n    )\n\n    def require_token(authorization: str | None = Header(default=None)) -> None:\n        scheme, _, token = (authorization or \"\").partition(\" \")\n        if scheme.lower() != \"bearer\" or not token or not verify_token(token):\n            raise HTTPException(\n                status_code=401,\n                detail=\"Unauthorized\",\n                headers={\"WWW-Authenticate\": \"Bearer\"},\n            )\n\n    app = FastAPI()\n\n    @app.post(\"/agent\", dependencies=[Depends(require_token)])\n    async def run_agent(input_data: RunAgentInput, request: Request) -> StreamingResponse:\n        encoder = EventEncoder(accept=request.headers.get(\"accept\"))\n        # One agent per request: it holds per-run state.\n        agent = LeanAgent(name=\"hotel_search\", graph=graph, emit_raw_events=False)\n\n        async def stream():\n            async for event in agent.run(input_data):\n                yield encoder.encode(event)\n\n        return StreamingResponse(stream(), media_type=encoder.get_content_type())\n\n    return app\n",
+ "score": 1.0,
+ "house": null,
+ "skill_sha": "f7c752c5381b"
+}

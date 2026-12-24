@@ -1,0 +1,39 @@
+{
+ "mode": "closed",
+ "task": "lg-middleware",
+ "skill": "langgraph-patterns",
+ "model": "claude-sonnet-4-6",
+ "cond": "none",
+ "rep": 0,
+ "cost": 0.1812321,
+ "turns": 1,
+ "secs": 147.7,
+ "out_tokens": 11175,
+ "models_used": [
+  "claude-sonnet-4-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "basic_reply": false,
+  "help_text": false,
+  "help_skips_llm": false,
+  "limit_caps_calls": false,
+  "limit_text": false,
+  "three_calls_allowed": false,
+  "budget_resets_next_turn": false,
+  "tier_in_system_prompt": false,
+  "stream_yields_str": false,
+  "stream_incremental": false,
+  "stream_help": false
+ },
+ "notes": {
+  "import": "ImportError(\"cannot import name 'get_context' from 'langgraph.config' (/tmp/claude-0/s/654922624285/scratchpad/env/pinned/lib/python3.13/site-packages/langgraph/config.py)\")"
+ },
+ "submission": "from __future__ import annotations\n\nfrom dataclasses import dataclass\nfrom typing import Annotated, TypedDict\n\nfrom langchain_core.messages import (\n    AIMessage,\n    AIMessageChunk,\n    BaseMessage,\n    HumanMessage,\n    SystemMessage,\n)\nfrom langgraph.config import get_context\nfrom langgraph.graph import END, START, StateGraph\nfrom langgraph.graph.message import add_messages\nfrom langgraph.prebuilt import ToolNode\n\nHELP_TEXT = (\n    \"I'm your support assistant. You can ask me about your account, \"\n    \"billing, features, or anything else related to our service.\"\n)\nLIMIT_TEXT = (\n    \"I've reached the maximum number of processing steps for this request. \"\n    \"Please rephrase or simplify your question and try again.\"\n)\n\n\n@dataclass\nclass Ctx:\n    tier: str\n\n\nclass _State(TypedDict):\n    messages: Annotated[list[BaseMessage], add_messages]\n    llm_calls: int\n\n\ndef build_agent(model, tools, checkpointer=None):\n    bound = model.bind_tools(tools) if tools else model\n\n    def _handle_input(state: _State) -> dict:\n        last = state[\"messages\"][-1]\n        if isinstance(last, HumanMessage) and str(last.content).startswith(\"/help\"):\n            return {\"messages\": [AIMessage(content=HELP_TEXT)], \"llm_calls\": 0}\n        return {\"llm_calls\": 0}\n\n    def _route_input(state: _State) -> str:\n        last = state[\"messages\"][-1]\n        if isinstance(last, AIMessage) and last.content == HELP_TEXT:\n            return END\n        return \"llm\"\n\n    async def _call_llm(state: _State) -> dict:\n        if state.get(\"llm_calls\", 0) >= 3:\n            return {\"messages\": [AIMessage(content=LIMIT_TEXT)]}\n        ctx = get_context(Ctx)\n        system = SystemMessage(\n            content=f\"You are a helpful support assistant. Customer tier: {ctx.tier}.\"\n        )\n        response = await bound.ainvoke([system, *state[\"messages\"]])\n        return {\"messages\": [response], \"llm_calls\": state.get(\"llm_calls\", 0) + 1}\n\n    def _route_llm(state: _State) -> str:\n        last = state[\"messages\"][-1]\n        if isinstance(last, AIMessage):\n            if last.content == LIMIT_TEXT:\n                return END\n            if tools and getattr(last, \"tool_calls\", None):\n                return \"tools\"\n        return END\n\n    builder = StateGraph(_State)\n    builder.add_node(\"handle_input\", _handle_input)\n    builder.add_node(\"llm\", _call_llm)\n    builder.add_edge(START, \"handle_input\")\n    builder.add_conditional_edges(\"handle_input\", _route_input)\n\n    if tools:\n        builder.add_node(\"tools\", ToolNode(tools))\n        builder.add_conditional_edges(\"llm\", _route_llm, {\"tools\": \"tools\", END: END})\n        builder.add_edge(\"tools\", \"llm\")\n    else:\n        builder.add_conditional_edges(\"llm\", _route_llm)\n\n    return builder.compile(checkpointer=checkpointer)\n\n\nasync def stream_text(agent, text: str, thread_id: str, ctx: Ctx):\n    config = {\"configurable\": {\"thread_id\": thread_id}}\n    input_state = {\"messages\": [HumanMessage(content=text)], \"llm_calls\": 0}\n\n    async for chunk, _meta in agent.astream(\n        input_state,\n        config=config,\n        context=ctx,\n        stream_mode=\"messages\",\n    ):\n        if not isinstance(chunk, (AIMessage, AIMessageChunk)):\n            continue\n        content = chunk.content\n        if isinstance(content, str):\n            if content:\n                yield content\n        elif isinstance(content, list):\n            for part in content:\n                if isinstance(part, dict) and part.get(\"type\") == \"text\":\n                    piece = part.get(\"text\", \"\")\n                    if piece:\n                        yield piece\n",
+ "score": 0.0,
+ "house": null,
+ "skill_sha": null
+}

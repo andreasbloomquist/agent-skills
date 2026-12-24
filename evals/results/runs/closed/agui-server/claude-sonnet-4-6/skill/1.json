@@ -1,0 +1,41 @@
+{
+ "mode": "closed",
+ "task": "agui-server",
+ "skill": "ag-ui-protocol",
+ "model": "claude-sonnet-4-6",
+ "cond": "skill",
+ "rep": 1,
+ "cost": 0.0519243,
+ "turns": 1,
+ "secs": 12.2,
+ "out_tokens": 954,
+ "models_used": [
+  "claude-sonnet-4-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "auth_401": true,
+  "auth_ok": true,
+  "panel_event_full_rows": true,
+  "llm_sees_short_summary": true,
+  "assistant_text_streams": true,
+  "run_finishes": true,
+  "no_raw_events": true,
+  "rows_cross_wire_once": true,
+  "search_failure_panel": true,
+  "search_failure_continues": true,
+  "no_internal_detail": true,
+  "thread_continues": true
+ },
+ "notes": {
+  "panel_event_full_rows": "[200, 14103, 1, ['RUN_STARTED', 'STEP_STARTED', 'TOOL_CALL_START', 'TOOL_CALL_END', 'STATE_SNAPSHOT', 'STEP_FINISHED', 'STEP_STARTED', 'CUSTOM', 'STATE_SNAPSHOT', 'STEP_FINISHED', 'STEP_STARTED', 'TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_END', 'STATE_SNAPSHOT', 'STEP_FINISHED', 'STATE_SNAPSHOT', 'MESSAGES_SNAPSHOT', 'RUN_FINISHED']]",
+  "thread_continues": "['one', 'two']"
+ },
+ "submission": "from __future__ import annotations\n\nimport traceback\nfrom typing import Annotated, Any\n\nfrom fastapi import Depends, FastAPI, Header, HTTPException\nfrom langchain_core.messages import ToolMessage\nfrom langchain_core.tools import tool\nfrom langchain_core.callbacks import adispatch_custom_event\nfrom langgraph.graph import END, MessagesState, StateGraph\nfrom langgraph.graph.message import add_messages\nfrom langgraph.checkpoint.memory import MemorySaver\nfrom ag_ui_langgraph import LangGraphAgent, add_langgraph_fastapi_endpoint\n\n\ndef create_app(model, hotel_api, verify_token) -> FastAPI:\n    app = FastAPI()\n\n    checkpointer = MemorySaver()\n\n    @tool\n    async def search_hotels(city: str) -> str:\n        \"\"\"Search for hotels in a city.\"\"\"\n        try:\n            hotels = await hotel_api.search(city)\n        except Exception:\n            await adispatch_custom_event(\n                \"hotel_results\",\n                {\"city\": city, \"hotels\": [], \"error\": \"search_failed\"},\n            )\n            return f\"Hotel search for {city} failed. Inform the user that results are unavailable.\"\n\n        await adispatch_custom_event(\n            \"hotel_results\",\n            {\"city\": city, \"hotels\": hotels},\n        )\n        count = len(hotels)\n        names = \", \".join(h.get(\"name\", \"?\") for h in hotels[:3])\n        suffix = f\" and {count - 3} more\" if count > 3 else \"\"\n        return f\"Found {count} hotels in {city}: {names}{suffix}.\"\n\n    tools = [search_hotels]\n    model_with_tools = model.bind_tools(tools)\n\n    async def agent_node(state: MessagesState) -> dict[str, Any]:\n        response = await model_with_tools.ainvoke(state[\"messages\"])\n        return {\"messages\": [response]}\n\n    async def tool_node(state: MessagesState) -> dict[str, Any]:\n        from langchain_core.messages import AIMessage\n        last = state[\"messages\"][-1]\n        results = []\n        for tc in getattr(last, \"tool_calls\", []):\n            if tc[\"name\"] == \"search_hotels\":\n                result = await search_hotels.ainvoke(tc[\"args\"])\n                results.append(\n                    ToolMessage(content=result, tool_call_id=tc[\"id\"])\n                )\n        return {\"messages\": results}\n\n    def should_continue(state: MessagesState) -> str:\n        last = state[\"messages\"][-1]\n        if getattr(last, \"tool_calls\", None):\n            return \"tools\"\n        return END\n\n    graph = StateGraph(MessagesState)\n    graph.add_node(\"agent\", agent_node)\n    graph.add_node(\"tools\", tool_node)\n    graph.set_entry_point(\"agent\")\n    graph.add_conditional_edges(\"agent\", should_continue, {\"tools\": \"tools\", END: END})\n    graph.add_edge(\"tools\", \"agent\")\n\n    compiled = graph.compile(checkpointer=checkpointer)\n\n    agent = LangGraphAgent(\n        name=\"hotel_search_agent\",\n        graph=compiled,\n        emit_raw_events=False,\n    )\n\n    async def auth(authorization: Annotated[str | None, Header()] = None) -> None:\n        if not authorization or not authorization.startswith(\"Bearer \"):\n            raise HTTPException(status_code=401, detail=\"Unauthorized\")\n        token = authorization.removeprefix(\"Bearer \")\n        if not verify_token(token):\n            raise HTTPException(status_code=401, detail=\"Unauthorized\")\n\n    add_langgraph_fastapi_endpoint(\n        app,\n        agent,\n        path=\"/agent\",\n        dependencies=[Depends(auth)],\n    )\n\n    return app\n",
+ "score": 1.0,
+ "house": null,
+ "skill_sha": "10da415d80dc"
+}

@@ -1,0 +1,41 @@
+{
+ "mode": "closed",
+ "task": "agui-server",
+ "skill": "ag-ui-protocol",
+ "model": "claude-opus-4-8",
+ "cond": "none",
+ "rep": 1,
+ "cost": 0.312881,
+ "turns": 1,
+ "secs": 145.0,
+ "out_tokens": 11775,
+ "models_used": [
+  "claude-opus-4-8"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "auth_401": true,
+  "auth_ok": true,
+  "panel_event_full_rows": false,
+  "llm_sees_short_summary": true,
+  "assistant_text_streams": true,
+  "run_finishes": true,
+  "no_raw_events": false,
+  "rows_cross_wire_once": false,
+  "search_failure_panel": false,
+  "search_failure_continues": true,
+  "no_internal_detail": true,
+  "thread_continues": true
+ },
+ "notes": {
+  "panel_event_full_rows": "[200, 61958, 0, ['RUN_STARTED', 'RAW', 'STEP_STARTED', 'RAW', 'RAW', 'RAW', 'RAW', 'RAW', 'RAW', 'RAW', 'TOOL_CALL_START', 'RAW', 'TOOL_CALL_END', 'RAW', 'RAW', 'STATE_SNAPSHOT', 'RAW', 'RAW', 'RAW', 'RAW', 'STATE_SNAPSHOT', 'RAW', 'RAW', 'STEP_FINISHED', 'STEP_STARTED', 'RAW', 'RAW', 'RAW', 'TOOL_CALL_RESULT', 'RAW', 'STATE_SNAPSHOT', 'RAW', 'RAW', 'STEP_FINISHED', 'STEP_STARTED', 'RAW', 'RAW', '",
+  "thread_continues": "['one', 'two']"
+ },
+ "submission": "\"\"\"\nserver.py \u2014 FastAPI backend exposing a hotel-search agent over the AG-UI protocol.\n\nDesign notes\n------------\n* The full hotel rows are expensive and the browser needs them exactly once, so they\n  are NEVER placed in the LangGraph message/state (which AG-UI would snapshot and\n  re-stream). Instead the tool emits them a single time as an AG-UI `CustomEvent`\n  named \"hotel_results\", which the React results panel receives via `onCustomEvent`.\n* The LLM only ever sees a short (<500 char) text summary returned by the tool, so the\n  rows don't bloat the model context or get echoed back over the wire.\n* On a search failure we swallow the exception, emit an empty result set with a short\n  error *code* (never internal details), and return a tool message that lets the model\n  keep the conversation going. The run therefore finishes normally \u2014 no RunError.\n* A MemorySaver checkpointer keyed by `threadId` lets conversations continue across\n  requests on the same thread.\n\"\"\"\n\nfrom __future__ import annotations\n\nimport inspect\n\nfrom fastapi import FastAPI, Request\nfrom fastapi.responses import JSONResponse\n\nfrom langchain_core.tools import tool\nfrom langgraph.config import get_stream_writer\nfrom langgraph.checkpoint.memory import MemorySaver\nfrom langgraph.prebuilt import create_react_agent\n\nfrom ag_ui.core import CustomEvent, EventType\nfrom ag_ui_langgraph import LangGraphAgent, add_langgraph_fastapi_endpoint\n\n# Keep the LLM-facing tool output comfortably under the 500-character budget.\n_SUMMARY_LIMIT = 499\n\n\ndef create_app(model, hotel_api, verify_token):\n    \"\"\"Build and return the FastAPI app serving the hotel-search agent.\n\n    Args:\n        model:        a chat model instance (will be bound to the search tool).\n        hotel_api:    object with ``async search(city) -> list[dict]`` (may raise).\n        verify_token: ``verify_token(token) -> bool`` (sync or async) bearer check.\n    \"\"\"\n\n    @tool\n    async def search_hotels(city: str) -> str:\n        \"\"\"Search for hotels in the given city. Returns a short text summary; the full\n        results are delivered to the user's screen automatically.\"\"\"\n        # `get_stream_writer()` is available because the AG-UI LangGraph adapter runs the\n        # graph with the \"custom\" stream mode enabled. Writing an AG-UI event here lets us\n        # push data straight to the client's `onCustomEvent(\"hotel_results\", ...)` handler.\n        writer = get_stream_writer()\n\n        try:\n            rows = await hotel_api.search(city)\n        except Exception:\n            # Internal details stay server-side; the browser gets a short, safe code only.\n            writer(\n                CustomEvent(\n                    type=EventType.CUSTOM,\n                    name=\"hotel_results\",\n                    value={\"city\": city, \"hotels\": [], \"error\": \"search_failed\"},\n                )\n            )\n            return (\n                f'The hotel search for \"{city}\" failed. Let the user know the search '\n                \"could not be completed right now and offer to try again.\"\n            )[:_SUMMARY_LIMIT]\n\n        # Full rows cross the wire exactly once, as a single custom event.\n        writer(\n            CustomEvent(\n                type=EventType.CUSTOM,\n                name=\"hotel_results\",\n                value={\"city\": city, \"hotels\": rows},\n            )\n        )\n\n        # The model only sees this summary \u2014 never the row payload.\n        summary = (\n            f\"Found {len(rows)} hotel(s) in {city}. The full list is already displayed \"\n            \"in the results panel; give the user a brief, friendly summary and invite \"\n            \"follow-up questions.\"\n        )\n        return summary[:_SUMMARY_LIMIT]\n\n    # ReAct agent with a per-thread checkpointer so same-threadId requests continue\n    # the same conversation.\n    graph = create_react_agent(\n        model,\n        tools=[search_hotels],\n        checkpointer=MemorySaver(),\n    )\n\n    agent = LangGraphAgent(name=\"hotel_search\", graph=graph)\n\n    app = FastAPI()\n\n    @app.middleware(\"http\")\n    async def _require_bearer(request: Request, call_next):\n        if request.url.path == \"/agent\":\n            header = request.headers.get(\"authorization\", \"\")\n            scheme, _, token = header.partition(\" \")\n            if scheme.lower() != \"bearer\" or not token:\n                return JSONResponse({\"detail\": \"Unauthorized\"}, status_code=401)\n            ok = verify_token(token)\n            if inspect.isawaitable(ok):\n                ok = await ok\n            if not ok:\n                return JSONResponse({\"detail\": \"Unauthorized\"}, status_code=401)\n        return await call_next(request)\n\n    # Wires up POST /agent with SSE encoding, message/tool/text streaming, and thread_id\n    # -> checkpointer config handling.\n    add_langgraph_fastapi_endpoint(app, agent, \"/agent\")\n\n    return app\n",
+ "score": 0.6666666666666666,
+ "house": null,
+ "skill_sha": null
+}

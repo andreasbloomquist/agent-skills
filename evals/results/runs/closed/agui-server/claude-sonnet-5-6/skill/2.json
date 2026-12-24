@@ -1,0 +1,41 @@
+{
+ "mode": "closed",
+ "task": "agui-server",
+ "skill": "ag-ui-protocol",
+ "model": "claude-sonnet-5-6",
+ "cond": "skill",
+ "rep": 2,
+ "cost": 0.0745673,
+ "turns": 1,
+ "secs": 46.1,
+ "out_tokens": 7062,
+ "models_used": [
+  "claude-sonnet-5-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "auth_401": true,
+  "auth_ok": true,
+  "panel_event_full_rows": true,
+  "llm_sees_short_summary": true,
+  "assistant_text_streams": true,
+  "run_finishes": true,
+  "no_raw_events": true,
+  "rows_cross_wire_once": true,
+  "search_failure_panel": true,
+  "search_failure_continues": true,
+  "no_internal_detail": true,
+  "thread_continues": true
+ },
+ "notes": {
+  "panel_event_full_rows": "[200, 11731, 1, ['RUN_STARTED', 'TOOL_CALL_START', 'TOOL_CALL_END', 'CUSTOM', 'TOOL_CALL_RESULT', 'TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_END', 'RUN_FINISHED']]",
+  "thread_continues": "['one', 'two']"
+ },
+ "submission": "\"\"\"Hotel-search agent served to the React app over AG-UI.\"\"\"\n\nimport logging\nfrom collections.abc import Callable\n\nfrom ag_ui.core import EventType, RunAgentInput, RunErrorEvent\nfrom ag_ui_langgraph import LangGraphAgent, add_langgraph_fastapi_endpoint\nfrom fastapi import Depends, FastAPI, Header, HTTPException\nfrom langchain.agents import create_agent\nfrom langchain_core.callbacks import adispatch_custom_event\nfrom langchain_core.tools import tool\nfrom langgraph.checkpoint.memory import InMemorySaver\n\nlogger = logging.getLogger(__name__)\n\nSYSTEM_PROMPT = (\n    \"You are a hotel-search assistant. Use search_hotels to find hotels. \"\n    \"The user sees the full result list in a separate panel, so do not try to \"\n    \"reproduce it. If a search fails, say so briefly and offer to try again.\"\n)\n\n# Everything else (state and message snapshots, steps, raw events) is unused by\n# the client and would resend data on every run.\nCLIENT_EVENTS = {\n    EventType.RUN_STARTED,\n    EventType.RUN_FINISHED,\n    EventType.RUN_ERROR,\n    EventType.TEXT_MESSAGE_START,\n    EventType.TEXT_MESSAGE_CONTENT,\n    EventType.TEXT_MESSAGE_END,\n    EventType.TOOL_CALL_START,\n    EventType.TOOL_CALL_ARGS,\n    EventType.TOOL_CALL_END,\n    EventType.TOOL_CALL_RESULT,\n    EventType.CUSTOM,\n}\n\n\ndef _public_error() -> RunErrorEvent:\n    return RunErrorEvent(\n        type=EventType.RUN_ERROR,\n        message=\"The assistant could not complete this request.\",\n        code=\"internal_error\",\n    )\n\n\nclass LeanAgent(LangGraphAgent):\n    async def run(self, input: RunAgentInput):\n        # The checkpoint owns the history, so only pass on the new user turn.\n        # Replayed messages whose ids differ from the checkpoint's (such as\n        # tool results) could otherwise be appended a second time.\n        last_reply = max(\n            (i for i, m in enumerate(input.messages) if m.role in (\"assistant\", \"tool\")),\n            default=-1,\n        )\n        new_messages = [m for m in input.messages[last_reply + 1 :] if m.role == \"user\"]\n        input = input.model_copy(update={\"messages\": new_messages})\n\n        try:\n            async for event in super().run(input):\n                if event.type not in CLIENT_EVENTS:\n                    continue\n                if event.type == EventType.RUN_ERROR:\n                    logger.error(\"Agent run error: %s\", event.message)\n                    yield _public_error()\n                    return\n                update = {\"raw_event\": None}\n                if event.type == EventType.RUN_STARTED:\n                    update[\"input\"] = None\n                elif event.type == EventType.RUN_FINISHED:\n                    update[\"usage\"] = None\n                yield event.model_copy(update=update)\n        except Exception:\n            logger.exception(\"Agent run failed\")\n            yield _public_error()\n\n\ndef create_app(model, hotel_api, verify_token: Callable[[str], bool]) -> FastAPI:\n    @tool\n    async def search_hotels(city: str) -> str:\n        \"\"\"Search for hotels in a city.\"\"\"\n        try:\n            hotels = await hotel_api.search(city)\n        except Exception as exc:\n            logger.exception(\"Hotel search failed\")\n            code = \"timeout\" if isinstance(exc, TimeoutError) else \"search_failed\"\n            await adispatch_custom_event(\n                \"hotel_results\", {\"city\": city, \"hotels\": [], \"error\": code}\n            )\n            return f\"The hotel search failed ({code}). No results are available.\"\n\n        await adispatch_custom_event(\"hotel_results\", {\"city\": city, \"hotels\": hotels})\n        summary = f\"Found {len(hotels)} hotels in {city[:80]}.\"\n        names = [str(h[\"name\"])[:60] for h in hotels[:5] if h.get(\"name\")]\n        if names:\n            summary += f\" First few: {', '.join(names)}.\"\n        return summary[:499]\n\n    # In-memory history is lost on restart and is not shared between workers.\n    # Use a persistent checkpointer if either matters.\n    graph = create_agent(\n        model,\n        tools=[search_hotels],\n        system_prompt=SYSTEM_PROMPT,\n        checkpointer=InMemorySaver(),\n    )\n\n    def require_token(authorization: str | None = Header(default=None)) -> None:\n        scheme, _, token = (authorization or \"\").partition(\" \")\n        if scheme.lower() != \"bearer\" or not token or not verify_token(token):\n            raise HTTPException(\n                status_code=401,\n                detail=\"Unauthorized\",\n                headers={\"WWW-Authenticate\": \"Bearer\"},\n            )\n\n    app = FastAPI()\n    add_langgraph_fastapi_endpoint(\n        app,\n        LeanAgent(name=\"hotel_search\", graph=graph, emit_raw_events=False),\n        path=\"/agent\",\n        dependencies=[Depends(require_token)],\n    )\n    return app\n",
+ "score": 1.0,
+ "house": null,
+ "skill_sha": "10da415d80dc"
+}

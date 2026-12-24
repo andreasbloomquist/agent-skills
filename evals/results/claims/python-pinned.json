@@ -1,0 +1,212 @@
+[
+ {
+  "skill": "langgraph-patterns",
+  "claim": "`from langgraph.checkpoint.memory import MemorySaver` - no such name",
+  "status": "FAIL",
+  "detail": "MemorySaver=<class 'langgraph.checkpoint.memory.InMemorySaver'>"
+ },
+ {
+  "skill": "langgraph-patterns",
+  "claim": "create_react_agent from langgraph.prebuilt is deprecated",
+  "status": "PASS",
+  "detail": "['create_react_agent has been moved to `langchain.agents`. Please update your import to `fro']"
+ },
+ {
+  "skill": "langgraph-patterns",
+  "claim": "jump_to WITHOUT @hook_config is silently ignored (model still runs)",
+  "status": "PASS",
+  "detail": "model calls=1"
+ },
+ {
+  "skill": "langgraph-patterns",
+  "claim": "jump_to WITH @hook_config(can_jump_to=['end']) skips the model",
+  "status": "PASS",
+  "detail": "model calls=0"
+ },
+ {
+  "skill": "langgraph-patterns",
+  "claim": "checkpointer without thread_id raises ValueError",
+  "status": "PASS",
+  "detail": "Checkpointer requires one or more of the following 'configurable' keys: thread_id, checkpoint_ns, ch"
+ },
+ {
+  "skill": "langgraph-patterns",
+  "claim": "Command(goto=) from wrap_model_call raises NotImplementedError",
+  "status": "PASS",
+  "detail": "Command goto is not yet supported in wrap_model_call middleware. Use the jump_to state field with be"
+ },
+ {
+  "skill": "langgraph-patterns",
+  "claim": "sqlite/postgres savers are separate packages",
+  "status": "PASS",
+  "detail": "missing=['langgraph.checkpoint.sqlite.aio', 'langgraph.checkpoint.postgres.aio']"
+ },
+ {
+  "skill": "langgraph-patterns",
+  "claim": "interrupt(): value via result['__interrupt__'][0].value; resume with Command(resume=)",
+  "status": "PASS",
+  "detail": "{'question': 'ok?'}"
+ },
+ {
+  "skill": "langgraph-patterns",
+  "claim": "HumanInTheLoopMiddleware resume shape {'decisions': [{'type': 'approve'}]}",
+  "status": "PASS",
+  "detail": "before=[] after=['1']"
+ },
+ {
+  "skill": "langgraph-patterns",
+  "claim": "adispatch_custom_event without a parent run raises RuntimeError",
+  "status": "PASS",
+  "detail": "Unable to dispatch an adhoc event without a parent run id.This function can only be called"
+ },
+ {
+  "skill": "langgraph-patterns",
+  "claim": "ChatAnthropic.bind_tools tool_choice has no 'none' option",
+  "status": "PASS",
+  "detail": "tool_choice='none' -> {'type': 'tool', 'name': 'none'}"
+ },
+ {
+  "skill": "langgraph-patterns",
+  "claim": "stock middleware list all importable",
+  "status": "PASS",
+  "detail": "missing=[]"
+ },
+ {
+  "skill": "langgraph-patterns",
+  "claim": "create_agent signature as listed in reference.md",
+  "status": "PASS",
+  "detail": "extra=set() missing=set()"
+ },
+ {
+  "skill": "langgraph-patterns",
+  "claim": "ModelRequest fields as listed",
+  "status": "PASS",
+  "detail": "extra=set() missing=set()"
+ },
+ {
+  "skill": "langgraph-patterns",
+  "claim": "StreamMode literal values",
+  "status": "PASS",
+  "detail": "diff=set()"
+ },
+ {
+  "skill": "langgraph-patterns",
+  "claim": "ToolRuntime attributes as listed; importable from langchain.tools",
+  "status": "PASS",
+  "detail": "missing=set() extra={'server_info'}"
+ },
+ {
+  "skill": "agent-tool-design",
+  "claim": "tool body exception aborts the run under create_agent",
+  "status": "PASS",
+  "detail": "RuntimeError('HTTP 500')"
+ },
+ {
+  "skill": "agent-tool-design",
+  "claim": "arg validation failure returns to the model as ToolMessage",
+  "status": "PASS",
+  "detail": "wording now: ...'ger\\n Please fix the error and try again.'"
+ },
+ {
+  "skill": "agent-evals",
+  "claim": "stock FakeMessagesListChatModel raises NotImplementedError on bind_tools",
+  "status": "PASS",
+  "detail": ""
+ },
+ {
+  "skill": "agent-evals",
+  "claim": "FakeMessagesListChatModel cycles when exhausted",
+  "status": "PASS",
+  "detail": "['a', 'b', 'a']"
+ },
+ {
+  "skill": "agent-evals",
+  "claim": "empty responses list: calling the model raises IndexError",
+  "status": "PASS",
+  "detail": ""
+ },
+ {
+  "skill": "agent-evals",
+  "claim": "GenericFakeChatModel + tool-call message under astream_events -> 'No generations found in stream'",
+  "status": "PASS",
+  "detail": "No generations found in stream."
+ },
+ {
+  "skill": "agent-evals",
+  "claim": "runaway create_agent loop stops at 'Recursion limit of 25'",
+  "status": "FAIL",
+  "detail": "Recursion limit of 9999 reached without hitting a stop condition. You "
+ },
+ {
+  "skill": "agent-evals",
+  "claim": "script too short: cycled AIMessage gives KeyError 'model'",
+  "status": "PASS",
+  "detail": "KeyError('model')"
+ },
+ {
+  "skill": "ag-ui-protocol",
+  "claim": "EventType has 31 members, matching the catalog",
+  "status": "PASS",
+  "detail": "31"
+ },
+ {
+  "skill": "ag-ui-protocol",
+  "claim": "no THINKING_* events in 1.0",
+  "status": "PASS",
+  "detail": "[]"
+ },
+ {
+  "skill": "ag-ui-protocol",
+  "claim": "adispatch_custom_event arrives as CUSTOM with payload unchanged",
+  "status": "PASS",
+  "detail": "[('panel_state', {'rows': [1, 2]})]"
+ },
+ {
+  "skill": "ag-ui-protocol",
+  "claim": "get_stream_writer() payload is NOT forwarded by the adapter",
+  "status": "PASS",
+  "detail": "[]"
+ },
+ {
+  "skill": "ag-ui-protocol",
+  "claim": "emit_raw_events defaults to True",
+  "status": "PASS",
+  "detail": "default=True"
+ },
+ {
+  "skill": "ag-ui-protocol",
+  "claim": "LangGraphAgent kwargs / defaults as listed",
+  "status": "PASS",
+  "detail": "{'description': None, 'config': None, 'enable_legacy_on_interrupt_event': True, 'emit_interrupt_outcome': False, 'emit_raw_events': True, 'emit_subagent_events': None, 'subagent_visibility': None}"
+ },
+ {
+  "skill": "ag-ui-protocol",
+  "claim": "reserved custom event names",
+  "status": "PASS",
+  "detail": "{'manually_emit_tool_call', 'manually_emit_state', 'exit', 'manually_emit_message'}"
+ },
+ {
+  "skill": "ag-ui-protocol",
+  "claim": "no checkpointer: first request fails",
+  "status": "PASS",
+  "detail": "ValueError('No checkpointer set')"
+ },
+ {
+  "skill": "ag-ui-protocol",
+  "claim": "tool exception emits no TOOL_CALL_RESULT",
+  "status": "PASS",
+  "detail": "['STEP_STARTED', 'STEP_FINISHED', 'STEP_STARTED'] raised=RuntimeError('boom')"
+ },
+ {
+  "skill": "ag-ui-protocol",
+  "claim": "(also agent-tool-design) ToolMessage.artifact never reaches the browser",
+  "status": "FAIL",
+  "detail": "artifact visible in frames: ['STATE_SNAPSHOT']"
+ },
+ {
+  "skill": "ag-ui-protocol",
+  "claim": "add_langgraph_fastapi_endpoint forwards **kwargs (dependencies) to the route",
+  "status": "PASS",
+  "detail": "['app', 'agent', 'path', 'kwargs']"
+ }
+]

@@ -1,0 +1,53 @@
+{
+ "mode": "closed",
+ "task": "chat-store",
+ "skill": "chat-ui-patterns",
+ "model": "claude-sonnet-4-6",
+ "cond": "revised",
+ "rep": 2,
+ "cost": 0.0337413,
+ "turns": 1,
+ "secs": 13.1,
+ "out_tokens": 1293,
+ "models_used": [
+  "claude-sonnet-4-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "send_shows_user_message": false,
+  "status_running": false,
+  "draft_is_all_text_so_far": false,
+  "commit_on_end": false,
+  "status_idle_after": false,
+  "tool_running_until_result": false,
+  "tool_done_on_result": false,
+  "stop_status": false,
+  "stop_cancels_request": false,
+  "stop_discards_partial": false,
+  "partial_not_resent": false,
+  "http_error_status": false,
+  "send_never_rejects": false,
+  "retry_no_duplicate": false,
+  "retry_recovers": false,
+  "server_error_status": false,
+  "error_midstream_retry_clean": false,
+  "send_noop_while_running": false,
+  "stable_snapshot": false,
+  "new_snapshot_on_change": false
+ },
+ "notes": {
+  "send_shows_user_message": "Error: no request 0",
+  "tool_running_until_result": "Error: no request 0",
+  "stop_status": "Error: no request 0",
+  "http_error_status": "Error: no request 1",
+  "server_error_status": "Error: no request 0",
+  "send_noop_while_running": "Error: no request 0"
+ },
+ "submission": "import { HttpAgent } from \"@ag-ui/client\";\n\nexport type ChatState = {\n  status: \"idle\" | \"running\" | \"stopped\" | \"error\";\n  messages: { id: string; role: \"user\" | \"assistant\"; text: string }[];\n  draft: { id: string; text: string } | null;\n  tools: Record<string, { name: string; status: \"running\" | \"done\" }>;\n};\n\nexport function createChatStore(opts: {\n  url: string;\n  threadId: string;\n  fetch: typeof fetch;\n}): {\n  getState(): ChatState;\n  subscribe(listener: () => void): () => void;\n  send(text: string): Promise<void>;\n  stop(): void;\n  retry(): Promise<void>;\n} {\n  let state: ChatState = {\n    status: \"idle\",\n    messages: [],\n    draft: null,\n    tools: {},\n  };\n  const listeners = new Set<() => void>();\n\n  function setState(update: Partial<ChatState>) {\n    state = { ...state, ...update };\n    for (const l of listeners) l();\n  }\n\n  const agent = new HttpAgent({ url: opts.url, fetch: opts.fetch });\n\n  function getState(): ChatState {\n    return state;\n  }\n\n  function subscribe(listener: () => void): () => void {\n    listeners.add(listener);\n    return () => listeners.delete(listener);\n  }\n\n  async function run(): Promise<void> {\n    setState({ status: \"running\", draft: null, tools: {} });\n\n    agent.on(\"onTextMessageStartEvent\", (event) => {\n      setState({ draft: { id: event.messageId, text: \"\" } });\n    });\n\n    agent.on(\"onTextMessageContentEvent\", (event) => {\n      if (!state.draft) return;\n      setState({\n        draft: {\n          id: state.draft.id,\n          text: (event as any).textMessageBuffer + (event as any).delta,\n        },\n      });\n    });\n\n    agent.on(\"onTextMessageEndEvent\", (event) => {\n      if (!state.draft) return;\n      const finished = {\n        id: state.draft.id,\n        role: \"assistant\" as const,\n        text: (event as any).textMessageBuffer ?? state.draft.text,\n      };\n      setState({\n        messages: [...state.messages, finished],\n        draft: null,\n      });\n    });\n\n    agent.on(\"onToolCallStartEvent\", (event) => {\n      setState({\n        tools: {\n          ...state.tools,\n          [(event as any).toolCallId]: {\n            name: (event as any).toolCallName,\n            status: \"running\",\n          },\n        },\n      });\n    });\n\n    agent.on(\"onToolCallResultEvent\", (event) => {\n      const id = (event as any).toolCallId;\n      if (!state.tools[id]) return;\n      setState({\n        tools: {\n          ...state.tools,\n          [id]: { ...state.tools[id], status: \"done\" },\n        },\n      });\n    });\n\n    agent.on(\"onRunErrorEvent\", (event) => {\n      if ((event as any).code === \"abort\") {\n        setState({ status: \"stopped\", draft: null });\n      } else {\n        setState({ status: \"error\", draft: null });\n      }\n    });\n\n    agent.on(\"onRunFinishedEvent\", () => {\n      if (state.status === \"running\") {\n        setState({ status: \"idle\", draft: null });\n      }\n    });\n\n    try {\n      await agent.runAgent({ threadId: opts.threadId });\n      if (state.status === \"running\") {\n        setState({ status: \"idle\" });\n      }\n    } catch {\n      if (state.status === \"running\") {\n        setState({ status: \"error\", draft: null });\n      }\n    }\n  }\n\n  async function send(text: string): Promise<void> {\n    if (state.status === \"running\") return;\n    const id = crypto.randomUUID();\n    agent.addMessage({ id, role: \"user\", content: text });\n    setState({\n      messages: [...state.messages, { id, role: \"user\", text }],\n    });\n    await run();\n  }\n\n  function stop(): void {\n    if (state.status !== \"running\") return;\n    agent.abortRun();\n    setState({ status: \"stopped\", draft: null });\n  }\n\n  async function retry(): Promise<void> {\n    if (state.status === \"running\") return;\n    if (state.status !== \"error\" && state.status !== \"stopped\") return;\n    // Remove any partial assistant reply that may have been left in agent.messages\n    const agentMsgs = agent.messages;\n    const lastMsg = agentMsgs[agentMsgs.length - 1];\n    if (lastMsg && lastMsg.role === \"assistant\") {\n      agent.setMessages(agentMsgs.slice(0, -1));\n    }\n    await run();\n  }\n\n  return { getState, subscribe, send, stop, retry };\n}\n",
+ "score": 0.0,
+ "house": null,
+ "skill_sha": "3e2ea6485608"
+}

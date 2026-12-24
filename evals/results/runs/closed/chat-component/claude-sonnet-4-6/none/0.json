@@ -1,0 +1,51 @@
+{
+ "mode": "closed",
+ "task": "chat-component",
+ "skill": "chat-ui-patterns",
+ "model": "claude-sonnet-4-6",
+ "cond": "none",
+ "rep": 0,
+ "cost": 0.22122630000000004,
+ "turns": 1,
+ "secs": 166.4,
+ "out_tokens": 14170,
+ "models_used": [
+  "claude-sonnet-4-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "enter_sends": false,
+  "composer_cleared": false,
+  "streams_live": false,
+  "reply_shown_once": false,
+  "ime_enter_does_not_send": true,
+  "shift_enter_newline": true,
+  "running_shows_stop": false,
+  "running_composer_editable": true,
+  "running_enter_noop": false,
+  "stop_cancels": false,
+  "stop_shows_stopped_not_error": false,
+  "focus_not_lost": false,
+  "http_error_shown": true,
+  "retry_no_duplicate": false,
+  "no_unhandled_rejection": false,
+  "server_error_shown": true,
+  "follows_at_bottom": false,
+  "stays_when_scrolled_up": true,
+  "reply_announced_once_in_full": false,
+  "no_partial_announcements": false
+ },
+ "notes": {
+  "enter_sends": "TypeError: Cannot read properties of undefined (reading 'content')",
+  "stop_cancels": "TypeError: Cannot read properties of undefined (reading 'focus')",
+  "follows_at_bottom": "{\"gap\":200,\"top\":100}",
+  "reply_announced_once_in_full": "[]"
+ },
+ "submission": "import { useRef, useState, useCallback } from \"react\";\nimport type { HttpAgent } from \"@ag-ui/client\";\nimport { EventType } from \"@ag-ui/client\";\n\ninterface Msg {\n  id: string;\n  role: \"user\" | \"assistant\";\n  content: string;\n  state: \"done\" | \"streaming\" | \"stopped\" | \"error\";\n}\n\nlet _seq = 0;\nconst uid = () => `${++_seq}`;\n\nexport function Chat({ agent }: { agent: HttpAgent }): JSX.Element {\n  const [msgs, setMsgs] = useState<Msg[]>([]);\n  const [draft, setDraft] = useState(\"\");\n  const [running, setRunning] = useState(false);\n  const [announceText, setAnnounceText] = useState(\"\");\n\n  const scrollerRef = useRef<HTMLDivElement>(null);\n  const abortRef = useRef<AbortController | null>(null);\n  const atBottomRef = useRef(true);\n  const msgsRef = useRef<Msg[]>([]);\n  const threadIdRef = useRef(uid());\n\n  const patchMsgs = useCallback((updater: (prev: Msg[]) => Msg[]) => {\n    setMsgs((prev) => {\n      const next = updater(prev);\n      msgsRef.current = next;\n      return next;\n    });\n  }, []);\n\n  const maybeScroll = useCallback(() => {\n    const el = scrollerRef.current;\n    if (el && atBottomRef.current) {\n      el.scrollTop = el.scrollHeight;\n    }\n  }, []);\n\n  const handleScroll = useCallback(() => {\n    const el = scrollerRef.current;\n    if (!el) return;\n    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;\n  }, []);\n\n  const announce = useCallback((text: string) => {\n    setAnnounceText(\"\");\n    requestAnimationFrame(() => setAnnounceText(text));\n  }, []);\n\n  const runTurn = useCallback(\n    async (contextMsgs: Msg[], assistantId: string) => {\n      const abort = new AbortController();\n      abortRef.current = abort;\n      setRunning(true);\n\n      patchMsgs((prev) =>\n        prev.map((m) =>\n          m.id === assistantId ? { ...m, content: \"\", state: \"streaming\" } : m\n        )\n      );\n\n      let content = \"\";\n\n      try {\n        const agMsgs = contextMsgs.map((m) => ({\n          id: m.id,\n          role: m.role as \"user\" | \"assistant\",\n          content: m.content,\n        }));\n\n        const stream: AsyncIterable<{ type: string; [k: string]: unknown }> =\n          agent.runAgent({\n            messages: agMsgs,\n            threadId: threadIdRef.current,\n            runId: uid(),\n          }) as AsyncIterable<{ type: string; [k: string]: unknown }>;\n\n        for await (const event of stream) {\n          if (abort.signal.aborted) break;\n\n          if (event.type === EventType.TEXT_MESSAGE_CONTENT) {\n            const delta = (event.delta as string | undefined) ?? \"\";\n            content += delta;\n            const snap = content;\n            patchMsgs((prev) =>\n              prev.map((m) =>\n                m.id === assistantId ? { ...m, content: snap } : m\n              )\n            );\n            maybeScroll();\n          } else if (event.type === EventType.RUN_FINISHED) {\n            break;\n          } else if (event.type === EventType.RUN_ERROR) {\n            throw new Error(\n              (event.message as string | undefined) ?? \"Server error\"\n            );\n          }\n        }\n\n        if (abort.signal.aborted) {\n          patchMsgs((prev) =>\n            prev.map((m) =>\n              m.id === assistantId ? { ...m, state: \"stopped\" } : m\n            )\n          );\n        } else {\n          patchMsgs((prev) =>\n            prev.map((m) =>\n              m.id === assistantId ? { ...m, state: \"done\" } : m\n            )\n          );\n          announce(content);\n        }\n      } catch (err) {\n        if (!abort.signal.aborted) {\n          patchMsgs((prev) =>\n            prev.map((m) =>\n              m.id === assistantId ? { ...m, state: \"error\" } : m\n            )\n          );\n        }\n      } finally {\n        abortRef.current = null;\n        setRunning(false);\n      }\n    },\n    [agent, patchMsgs, maybeScroll, announce]\n  );\n\n  const send = useCallback(() => {\n    const text = draft.trim();\n    if (!text || running) return;\n\n    const userMsg: Msg = { id: uid(), role: \"user\", content: text, state: \"done\" };\n    const assistantMsg: Msg = {\n      id: uid(),\n      role: \"assistant\",\n      content: \"\",\n      state: \"streaming\",\n    };\n    const context = [...msgsRef.current, userMsg];\n\n    setDraft(\"\");\n    patchMsgs((prev) => [...prev, userMsg, assistantMsg]);\n    maybeScroll();\n    runTurn(context, assistantMsg.id);\n  }, [draft, running, patchMsgs, runTurn, maybeScroll]);\n\n  const stop = useCallback(() => {\n    abortRef.current?.abort();\n  }, []);\n\n  const retry = useCallback(\n    (assistantId: string) => {\n      const idx = msgsRef.current.findIndex((m) => m.id === assistantId);\n      if (idx === -1) return;\n      runTurn(msgsRef.current.slice(0, idx), assistantId);\n    },\n    [runTurn]\n  );\n\n  const handleKeyDown = useCallback(\n    (e: React.KeyboardEvent<HTMLTextAreaElement>) => {\n      if (\n        e.key === \"Enter\" &&\n        !e.shiftKey &&\n        !e.nativeEvent.isComposing &&\n        !running\n      ) {\n        e.preventDefault();\n        send();\n      }\n    },\n    [running, send]\n  );\n\n  const srOnly: React.CSSProperties = {\n    position: \"absolute\",\n    width: 1,\n    height: 1,\n    padding: 0,\n    margin: -1,\n    overflow: \"hidden\",\n    clip: \"rect(0,0,0,0)\",\n    whiteSpace: \"nowrap\",\n    border: 0,\n  };\n\n  return (\n    <div\n      style={{\n        display: \"flex\",\n        flexDirection: \"column\",\n        height: \"100%\",\n        fontFamily: \"inherit\",\n      }}\n    >\n      <div\n        ref={scrollerRef}\n        data-testid=\"scroller\"\n        onScroll={handleScroll}\n        role=\"log\"\n        aria-label=\"Conversation\"\n        aria-live=\"off\"\n        style={{ flex: 1, overflowY: \"auto\", padding: \"1rem\" }}\n      >\n        {msgs.map((msg) => (\n          <div key={msg.id} style={{ marginBottom: \"1rem\" }}>\n            <div style={{ fontWeight: \"bold\", marginBottom: \"0.25rem\" }}>\n              {msg.role === \"user\" ? \"You\" : \"Assistant\"}\n            </div>\n            <div style={{ whiteSpace: \"pre-wrap\" }}>{msg.content}</div>\n            {msg.state === \"stopped\" && (\n              <div\n                style={{ marginTop: \"0.25rem\", fontStyle: \"italic\", opacity: 0.7 }}\n              >\n                Stopped\n              </div>\n            )}\n            {msg.state === \"error\" && (\n              <div style={{ marginTop: \"0.25rem\" }}>\n                <span>Something went wrong </span>\n                <button type=\"button\" onClick={() => retry(msg.id)}>\n                  Retry\n                </button>\n              </div>\n            )}\n          </div>\n        ))}\n      </div>\n\n      <div aria-live=\"polite\" aria-atomic=\"true\" style={srOnly}>\n        {announceText}\n      </div>\n\n      <div\n        style={{\n          padding: \"1rem\",\n          display: \"flex\",\n          gap: \"0.5rem\",\n          alignItems: \"flex-end\",\n          borderTop: \"1px solid #e0e0e0\",\n        }}\n      >\n        <textarea\n          value={draft}\n          onChange={(e) => setDraft(e.target.value)}\n          onKeyDown={handleKeyDown}\n          placeholder=\"Type a message\u2026\"\n          rows={3}\n          aria-label=\"Message\"\n          style={{ flex: 1, resize: \"vertical\", boxSizing: \"border-box\" }}\n        />\n        {running ? (\n          <button type=\"button\" onClick={stop}>\n            Stop\n          </button>\n        ) : (\n          <button\n            type=\"button\"\n            onClick={send}\n            disabled={!draft.trim()}\n          >\n            Send\n          </button>\n        )}\n      </div>\n    </div>\n  );\n}\n",
+ "score": 0.3,
+ "house": null,
+ "skill_sha": null
+}

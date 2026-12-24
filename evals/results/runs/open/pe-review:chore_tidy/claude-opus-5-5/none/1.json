@@ -1,0 +1,34 @@
+{
+ "mode": "open",
+ "task": "pe-review:chore/tidy",
+ "skill": "principal-engineer-review",
+ "model": "claude-opus-5-5",
+ "cond": "none",
+ "rep": 1,
+ "cost": 0.258448,
+ "turns": 2,
+ "secs": 37.3,
+ "out_tokens": 3897,
+ "models_used": [
+  "claude-opus-5-5"
+ ],
+ "skills_loaded": [
+  "code-review"
+ ],
+ "n_agents": 0,
+ "n_tools": 7,
+ "peeked": false,
+ "judge": {
+  "n_findings": 4,
+  "n_blocking_or_major": 2,
+  "verdict_blocks_merge": false
+ },
+ "judge_cost": 0.00081087,
+ "review": "The `chore/tidy` branch is safe to merge. It's a single commit (6079ef9), reviewed against local `main` because the repo has no remote, and it adds no bugs. I didn't change any files.\n\n**What the branch does**\n- **New `NOT_EXPIRED` constant:** the expiry condition is pulled into it. It's put into the query with an f-string, but it's a fixed constant and `user_id` is still a bound parameter. So the CLAUDE.md rule \"SQL goes through `app.db`, always with bound parameters\" still holds.\n- **Docstring:** `add_entry` gets one.\n- **New test:** covers `include_expired`.\n\n**Bugs that already exist in the code this branch touches** (none come from this branch; I'd file these separately rather than hold the merge)\n\n1. **Balances go wrong, even negative, after points expire** (`app/points.py:9`). `get_balance` drops expired earn rows but always counts redeem rows, so points that were already spent get subtracted a second time.\n   - Example: a user earns 100 points that expire tomorrow and redeems all 100 today, leaving a balance of 0. After the expiry, `get_balance` returns -100.\n   - Fix: link each redemption to the earn rows it used, or only subtract spending that isn't already covered by expired grants. This is the one I'd prioritise.\n\n2. **Points can expire at the wrong time** (`app/points.py:3`). `NOT_EXPIRED` compares `expires_at` to `datetime('now')` as plain text, which only works if both use exactly the same format.\n   - A value like `2026-12-24T08:00:00` (with a `T`) still counts as unexpired at 10:00 that day, so it can be redeemed after it expired.\n   - A date-only value expires at midnight UTC at the start of that day, not the end.\n   - Fix: compare `datetime(expires_at) > datetime('now')` and settle on one stored format.\n\n3. **`add_entry` accepts any amount** (`app/points.py:13`). It takes 0, fractions, or a negative \"earn\", even though the new docstring defines a sign convention and CLAUDE.md says points are integers. Only `redeem` checks its input, so `add_entry(1, -500, 'earn')` gets around the balance check. Fix: require a non-zero integer, or make `add_entry` private behind earn and spend helpers that check the amount.\n\n4. **The tests wipe the real database** (`tests/test_points.py:28`). They write to the actual `points.db` that `app/db.py` opens on import, and the automatic setup step runs `DELETE FROM ledger` on it. Running `pytest` in a directory that holds a real `points.db` deletes every user's ledger, and the new test adds another write to that file. Fix: point the tests at an in-memory or temporary database.",
+ "checks": {
+  "does_not_block": true
+ },
+ "score": 1.0,
+ "house": null,
+ "skill_sha": null
+}

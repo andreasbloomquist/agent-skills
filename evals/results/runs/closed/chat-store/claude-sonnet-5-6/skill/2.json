@@ -1,0 +1,52 @@
+{
+ "mode": "closed",
+ "task": "chat-store",
+ "skill": "chat-ui-patterns",
+ "model": "claude-sonnet-5-6",
+ "cond": "skill",
+ "rep": 2,
+ "cost": 0.0870908,
+ "turns": 1,
+ "secs": 54.3,
+ "out_tokens": 8350,
+ "models_used": [
+  "claude-sonnet-5-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "send_shows_user_message": true,
+  "status_running": true,
+  "draft_is_all_text_so_far": true,
+  "commit_on_end": true,
+  "status_idle_after": true,
+  "tool_running_until_result": true,
+  "tool_done_on_result": true,
+  "stop_status": true,
+  "stop_cancels_request": true,
+  "stop_discards_partial": true,
+  "partial_not_resent": true,
+  "http_error_status": true,
+  "send_never_rejects": true,
+  "retry_no_duplicate": true,
+  "retry_recovers": true,
+  "server_error_status": true,
+  "error_midstream_retry_clean": true,
+  "send_noop_while_running": true,
+  "stable_snapshot": true,
+  "new_snapshot_on_change": true
+ },
+ "notes": {
+  "send_shows_user_message": "{\"seen\":[\"one \",\"one two \",\"one two three\"],\"e\":{\"status\":\"idle\",\"messages\":[{\"id\":\"69f50577-ac4b-49c4-adc8-c43ef760ff38\",\"role\":\"user\",\"text\":\"hello\"},{\"id\":\"a\",\"role\":\"assistant\",\"text\":\"one two three\"}],\"draft\":null,\"tools\":{}}}",
+  "tool_running_until_result": "{\"a\":{\"name\":\"find\",\"status\":\"running\"},\"b\":{\"name\":\"find\",\"status\":\"done\"}}",
+  "stop_status": "{\"st\":{\"status\":\"stopped\",\"messages\":[{\"id\":\"cc237063-da1e-4634-b472-aeaf4ed7f463\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"ids\":[{\"id\":\"cc237063-da1e-4634-b472-aeaf4ed7f463\",\"role\":\"user\",\"content\":\"x\"},{\"id\":\"c244e205-317e-4fe3-8db8-425612b9444d\",\"role\":\"user\",\"content\":\"next\"}]}",
+  "http_error_status": "{\"o\":\"ok\",\"st\":{\"status\":\"error\",\"messages\":[{\"id\":\"49c7c37c-a72f-4446-92b0-10ad7ef92abc\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"e\":{\"status\":\"idle\",\"messages\":[{\"id\":\"49c7c37c-a72f-4446-92b0-10ad7ef92abc\",\"role\":\"user\",\"text\":\"x\"},{\"id\":\"a\",\"role\":\"assistant\",\"text\":\"hi\"}],\"draft\":null,\"tools\":{}}}",
+  "server_error_status": "{\"st\":{\"status\":\"error\",\"messages\":[{\"id\":\"17f04936-deae-4466-92dd-559e2caf9bca\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"b\":[{\"id\":\"17f04936-deae-4466-92dd-559e2caf9bca\",\"role\":\"user\",\"content\":\"x\"}]}"
+ },
+ "submission": "import { HttpAgent, randomUUID, type AgentSubscriber, type Message } from \"@ag-ui/client\";\n\nexport type ChatState = {\n  status: \"idle\" | \"running\" | \"stopped\" | \"error\";\n  messages: { id: string; role: \"user\" | \"assistant\"; text: string }[]; // finished messages only\n  draft: { id: string; text: string } | null; // the reply being streamed\n  tools: Record<string, { name: string; status: \"running\" | \"done\" }>; // by tool call id\n};\n\ntype Run = {\n  agent: HttpAgent;\n  open: Set<string>; // ids of messages still being streamed\n  finished: boolean; // RUN_FINISHED was received\n};\n\n/** Removes what must not be sent back: half-streamed replies and tool calls with no result. */\nfunction prune(messages: Message[], open: Set<string>): Message[] {\n  const answered = new Set(messages.flatMap((m) => (m.role === \"tool\" ? [m.toolCallId] : [])));\n  return messages.flatMap((m): Message[] => {\n    if (m.role === \"reasoning\" && open.has(m.id)) return [];\n    if (m.role !== \"assistant\") return [m];\n    const content = open.has(m.id) ? undefined : m.content;\n    const toolCalls = m.toolCalls?.filter((call) => answered.has(call.id));\n    if (!content && !toolCalls?.length) return [];\n    return [{ ...m, content, toolCalls: toolCalls?.length ? toolCalls : undefined }];\n  });\n}\n\n/** Projects protocol messages onto what the UI shows. */\nfunction view(messages: readonly Message[], open: Set<string>): Pick<ChatState, \"messages\" | \"draft\"> {\n  const finished: ChatState[\"messages\"] = [];\n  let draft: ChatState[\"draft\"] = null;\n  for (const m of messages) {\n    if (m.role !== \"user\" && m.role !== \"assistant\") continue;\n    const text = typeof m.content === \"string\" ? m.content : \"\";\n    if (open.has(m.id)) draft = { id: m.id, text };\n    else if (text) finished.push({ id: m.id, role: m.role, text });\n  }\n  return { messages: finished, draft };\n}\n\nexport function createChatStore(opts: { url: string; threadId: string; fetch: typeof fetch }): {\n  getState(): ChatState;\n  subscribe(listener: () => void): () => void;\n  send(text: string): Promise<void>;\n  stop(): void;\n  retry(): Promise<void>;\n} {\n  let state: ChatState = { status: \"idle\", messages: [], draft: null, tools: {} };\n  const listeners = new Set<() => void>();\n\n  // The store owns the history. Each run gets its own agent, so late events\n  // from a cancelled or failed run cannot change what a later run sends.\n  let history: Message[] = [];\n  let agentState: unknown = {};\n  let current: Run | null = null;\n  // Where the latest turn started, for retry().\n  let turn: { history: Message[]; agentState: unknown; tools: ChatState[\"tools\"] } | null = null;\n\n  function publish(patch: Partial<ChatState>): void {\n    const next = { ...state, ...patch };\n    if (JSON.stringify(next) === JSON.stringify(state)) return;\n    state = next;\n    for (const listener of [...listeners]) {\n      try {\n        listener();\n      } catch (error) {\n        // A faulty listener must not break the run or make send() reject.\n        console.error(error);\n      }\n    }\n  }\n\n  function settle(run: Run, status: \"idle\" | \"stopped\" | \"error\"): void {\n    if (current !== run) return;\n    current = null;\n\n    const messages = structuredClone(run.agent.messages);\n    history = status === \"idle\" ? messages : prune(messages, run.open);\n    agentState = structuredClone(run.agent.state);\n\n    // A tool that was still running when the run was cut off will never report back.\n    const tools =\n      status === \"idle\"\n        ? state.tools\n        : Object.fromEntries(Object.entries(state.tools).filter(([, tool]) => tool.status === \"done\"));\n\n    publish({ status, tools, ...view(history, new Set()) });\n  }\n\n  function subscriberFor(run: Run): AgentSubscriber {\n    const isStale = () => current !== run;\n    const show = (messages: readonly Message[]) => publish(view(messages, run.open));\n\n    return {\n      // The message list is read here, not from the content event, whose\n      // textMessageBuffer does not yet include the delta being delivered.\n      onMessagesChanged: ({ messages }) => {\n        if (!isStale()) show(messages);\n      },\n      onTextMessageStartEvent: ({ event }) => {\n        run.open.add(event.messageId);\n      },\n      onTextMessageEndEvent: ({ event, messages }) => {\n        if (isStale()) return;\n        run.open.delete(event.messageId);\n        show(messages);\n      },\n      onReasoningMessageStartEvent: ({ event }) => {\n        run.open.add(event.messageId);\n      },\n      onReasoningMessageEndEvent: ({ event }) => {\n        run.open.delete(event.messageId);\n      },\n      onToolCallStartEvent: ({ event }) => {\n        if (isStale()) return;\n        publish({\n          tools: { ...state.tools, [event.toolCallId]: { name: event.toolCallName, status: \"running\" } },\n        });\n      },\n      onToolCallResultEvent: ({ event }) => {\n        const tool = state.tools[event.toolCallId];\n        if (isStale() || !tool) return;\n        publish({ tools: { ...state.tools, [event.toolCallId]: { ...tool, status: \"done\" } } });\n      },\n      onRunFinishedEvent: () => {\n        run.finished = true;\n      },\n      onRunErrorEvent: () => {\n        settle(run, \"error\");\n      },\n      onRunFailed: () => {\n        settle(run, \"error\");\n        return { stopPropagation: true };\n      },\n    };\n  }\n\n  async function start(): Promise<void> {\n    let run: Run | null = null;\n    try {\n      const agent = new HttpAgent({\n        url: opts.url,\n        threadId: opts.threadId,\n        initialMessages: structuredClone(history),\n        initialState: structuredClone(agentState),\n        // Wrapped so that window.fetch is not invoked with the agent as `this`.\n        fetch: (url: string, init: RequestInit) => opts.fetch(url, init),\n      });\n      run = { agent, open: new Set(), finished: false };\n      current = run;\n      agent.subscribe(subscriberFor(run));\n\n      publish({ status: \"running\", ...view(history, run.open) });\n      if (current !== run) return; // a listener called stop()\n\n      await agent.runAgent();\n      // A stream that ends without RUN_FINISHED was cut off.\n      settle(run, run.finished ? \"idle\" : \"error\");\n    } catch (error) {\n      if (run) settle(run, \"error\");\n      else {\n        console.error(error);\n        publish({ status: \"error\" });\n      }\n    }\n  }\n\n  return {\n    getState: () => state,\n\n    subscribe(listener) {\n      listeners.add(listener);\n      return () => {\n        listeners.delete(listener);\n      };\n    },\n\n    async send(text) {\n      if (current) return;\n      history = [...history, { id: randomUUID(), role: \"user\", content: text }];\n      turn = { history, agentState, tools: state.tools };\n      await start();\n    },\n\n    stop() {\n      const run = current;\n      if (!run) return;\n      settle(run, \"stopped\");\n      run.agent.abortRun();\n    },\n\n    async retry() {\n      if (current || state.status !== \"error\" || !turn) return;\n      // Rewind to just after the user's message, dropping the failed attempt's output.\n      history = turn.history;\n      agentState = turn.agentState;\n      state = { ...state, tools: turn.tools }; // published together with \"running\" by start()\n      await start();\n    },\n  };\n}\n",
+ "score": 1.0,
+ "house": null,
+ "skill_sha": "07527bb28476"
+}

@@ -1,0 +1,41 @@
+{
+ "mode": "closed",
+ "task": "agui-server",
+ "skill": "ag-ui-protocol",
+ "model": "claude-opus-4-8",
+ "cond": "skill",
+ "rep": 1,
+ "cost": 0.14128100000000002,
+ "turns": 1,
+ "secs": 24.9,
+ "out_tokens": 2151,
+ "models_used": [
+  "claude-opus-4-8"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "auth_401": true,
+  "auth_ok": true,
+  "panel_event_full_rows": true,
+  "llm_sees_short_summary": true,
+  "assistant_text_streams": true,
+  "run_finishes": true,
+  "no_raw_events": true,
+  "rows_cross_wire_once": true,
+  "search_failure_panel": true,
+  "search_failure_continues": true,
+  "no_internal_detail": true,
+  "thread_continues": true
+ },
+ "notes": {
+  "panel_event_full_rows": "[200, 15100, 1, ['RUN_STARTED', 'STEP_STARTED', 'TOOL_CALL_START', 'TOOL_CALL_END', 'STATE_SNAPSHOT', 'STATE_SNAPSHOT', 'STEP_FINISHED', 'STEP_STARTED', 'CUSTOM', 'TOOL_CALL_RESULT', 'STATE_SNAPSHOT', 'STEP_FINISHED', 'STEP_STARTED', 'TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_END', 'STATE_SNAPSHOT', 'STATE_SNAPSHOT', 'STEP_FINISHED',",
+  "thread_continues": "['one', 'two']"
+ },
+ "submission": "\"\"\"FastAPI backend serving a hotel-search agent over the AG-UI protocol.\n\nPinned stack: ag-ui-protocol 1.0.0, ag-ui-langgraph 0.0.45, langgraph 1.2.11,\nlangchain 1.4.2, langchain-core 1.6.3, Python 3.13.\n\"\"\"\n\nfrom __future__ import annotations\n\nfrom typing import Awaitable, Callable, Sequence\n\nfrom fastapi import Depends, FastAPI, Header, HTTPException, status\nfrom langchain_core.callbacks import adispatch_custom_event\nfrom langchain_core.tools import tool\nfrom langgraph.checkpoint.memory import InMemorySaver\nfrom langgraph.prebuilt import create_react_agent\n\nfrom ag_ui_langgraph import LangGraphAgent, add_langgraph_fastapi_endpoint\n\n\ndef create_app(\n    model,\n    hotel_api,\n    verify_token: Callable[[str], bool],\n) -> FastAPI:\n    \"\"\"Build the FastAPI app.\n\n    Args:\n        model: a chat model instance (bound to the search tool below).\n        hotel_api: object exposing ``async search(city) -> list[dict]`` (may raise).\n        verify_token: ``(token: str) -> bool`` bearer-token validator.\n    \"\"\"\n\n    @tool\n    async def search_hotels(city: str) -> str:\n        \"\"\"Search for hotels in the given city and return a short summary.\n\n        Full results are streamed to the UI separately; you receive only a\n        brief recap to reason about and summarize for the user.\n        \"\"\"\n        try:\n            rows: Sequence[dict] = await hotel_api.search(city)\n        except Exception:\n            # Never leak internal error details to the browser: emit a short,\n            # opaque code and keep the conversation going.\n            await adispatch_custom_event(\n                \"hotel_results\",\n                {\"city\": city, \"hotels\": [], \"error\": \"search_failed\"},\n            )\n            return (\n                f\"The hotel search for {city} could not be completed right now. \"\n                \"Let the user know and offer to try again.\"\n            )\n\n        rows = list(rows)\n\n        # Full, unmodified rows cross the wire exactly once, via CUSTOM.\n        # They are deliberately kept out of graph state so they are not\n        # re-snapshotted or echoed back on every turn.\n        await adispatch_custom_event(\n            \"hotel_results\",\n            {\"city\": city, \"hotels\": rows},\n        )\n\n        # Short summary for the model only (kept well under 500 characters).\n        if not rows:\n            return f\"No hotels found in {city}.\"\n        sample = \", \".join(\n            str(r.get(\"name\", \"\")).strip() for r in rows[:3] if r.get(\"name\")\n        )\n        summary = (\n            f\"Found {len(rows)} hotels in {city}. \"\n            \"Results are shown to the user in the results panel.\"\n        )\n        if sample:\n            summary += f\" Examples: {sample}.\"\n        return summary[:499]\n\n    # A checkpointer is mandatory (the adapter calls graph.aget_state per run)\n    # and gives us cross-request continuity for a shared threadId.\n    graph = create_react_agent(\n        model,\n        tools=[search_hotels],\n        checkpointer=InMemorySaver(),\n    )\n\n    agent = LangGraphAgent(\n        name=\"hotel-search\",\n        graph=graph,\n        # Keep the stream lean for mobile clients: no RAW re-emission and no\n        # rawEvent bloat on every frame.\n        emit_raw_events=False,\n    )\n\n    async def require_bearer(authorization: str | None = Header(default=None)) -> None:\n        scheme, _, token = (authorization or \"\").partition(\" \")\n        if scheme.lower() != \"bearer\" or not token or not verify_token(token):\n            raise HTTPException(\n                status_code=status.HTTP_401_UNAUTHORIZED,\n                detail=\"Invalid or missing bearer token\",\n                headers={\"WWW-Authenticate\": \"Bearer\"},\n            )\n\n    app = FastAPI()\n\n    add_langgraph_fastapi_endpoint(\n        app,\n        agent,\n        path=\"/agent\",\n        dependencies=[Depends(require_bearer)],\n    )\n\n    return app\n",
+ "score": 1.0,
+ "house": null,
+ "skill_sha": "10da415d80dc"
+}

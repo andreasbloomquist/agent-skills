@@ -1,0 +1,52 @@
+{
+ "mode": "closed",
+ "task": "chat-store",
+ "skill": "chat-ui-patterns",
+ "model": "claude-opus-4-8",
+ "cond": "revised",
+ "rep": 0,
+ "cost": 0.187106,
+ "turns": 1,
+ "secs": 71.0,
+ "out_tokens": 6290,
+ "models_used": [
+  "claude-opus-4-8"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 0,
+ "peeked": false,
+ "checks": {
+  "send_shows_user_message": true,
+  "status_running": true,
+  "draft_is_all_text_so_far": true,
+  "commit_on_end": true,
+  "status_idle_after": true,
+  "tool_running_until_result": true,
+  "tool_done_on_result": true,
+  "stop_status": true,
+  "stop_cancels_request": true,
+  "stop_discards_partial": true,
+  "partial_not_resent": true,
+  "http_error_status": true,
+  "send_never_rejects": true,
+  "retry_no_duplicate": true,
+  "retry_recovers": true,
+  "server_error_status": true,
+  "error_midstream_retry_clean": true,
+  "send_noop_while_running": true,
+  "stable_snapshot": true,
+  "new_snapshot_on_change": true
+ },
+ "notes": {
+  "send_shows_user_message": "{\"seen\":[\"one \",\"one two \",\"one two three\"],\"e\":{\"status\":\"idle\",\"messages\":[{\"id\":\"0db76b57-7b36-437c-975d-d25d356d8cfb\",\"role\":\"user\",\"text\":\"hello\"},{\"id\":\"a\",\"role\":\"assistant\",\"text\":\"one two three\"}],\"draft\":null,\"tools\":{}}}",
+  "tool_running_until_result": "{\"a\":{\"name\":\"find\",\"status\":\"running\"},\"b\":{\"name\":\"find\",\"status\":\"done\"}}",
+  "stop_status": "{\"st\":{\"status\":\"stopped\",\"messages\":[{\"id\":\"aaf2b7dc-9b47-4f62-bc38-2397ce92f5aa\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"ids\":[{\"id\":\"aaf2b7dc-9b47-4f62-bc38-2397ce92f5aa\",\"role\":\"user\",\"content\":\"x\"},{\"id\":\"a79ea55a-d1e7-425c-ab2b-d47587f7d346\",\"role\":\"user\",\"content\":\"next\"}]}",
+  "http_error_status": "{\"o\":\"ok\",\"st\":{\"status\":\"error\",\"messages\":[{\"id\":\"db7a03aa-cced-4677-80fe-1e26e449d770\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"e\":{\"status\":\"idle\",\"messages\":[{\"id\":\"db7a03aa-cced-4677-80fe-1e26e449d770\",\"role\":\"user\",\"text\":\"x\"},{\"id\":\"a\",\"role\":\"assistant\",\"text\":\"hi\"}],\"draft\":null,\"tools\":{}}}",
+  "server_error_status": "{\"st\":{\"status\":\"error\",\"messages\":[{\"id\":\"666467a1-f81b-4e98-b2b5-74508e8d4ff2\",\"role\":\"user\",\"text\":\"x\"}],\"draft\":null,\"tools\":{}},\"b\":[{\"id\":\"666467a1-f81b-4e98-b2b5-74508e8d4ff2\",\"role\":\"user\",\"content\":\"x\"}]}"
+ },
+ "submission": "import { HttpAgent } from \"@ag-ui/client\";\n\nexport type ChatState = {\n  status: \"idle\" | \"running\" | \"stopped\" | \"error\";\n  messages: { id: string; role: \"user\" | \"assistant\"; text: string }[]; // finished messages only\n  draft: { id: string; text: string } | null;                           // the reply being streamed\n  tools: Record<string, { name: string; status: \"running\" | \"done\" }>;  // by tool call id\n};\n\nfunction newId(): string {\n  try {\n    if (typeof crypto !== \"undefined\" && typeof crypto.randomUUID === \"function\") {\n      return crypto.randomUUID();\n    }\n  } catch {\n    /* ignore */\n  }\n  return `id-${Date.now()}-${Math.random().toString(36).slice(2)}`;\n}\n\nexport function createChatStore(opts: {\n  url: string;\n  threadId: string;\n  fetch: typeof fetch;\n}): {\n  getState(): ChatState;\n  subscribe(listener: () => void): () => void;\n  send(text: string): Promise<void>;\n  stop(): void;\n  retry(): Promise<void>;\n} {\n  const agent = new HttpAgent({\n    url: opts.url,\n    threadId: opts.threadId,\n    fetch: opts.fetch,\n  } as any);\n\n  let state: ChatState = {\n    status: \"idle\",\n    messages: [],\n    draft: null,\n    tools: {},\n  };\n\n  const listeners = new Set<() => void>();\n\n  function emit(): void {\n    for (const l of listeners) l();\n  }\n\n  // getState must return the same object until something changes, for\n  // useSyncExternalStore: every mutation creates a fresh top-level object.\n  function setState(partial: Partial<ChatState>): void {\n    state = { ...state, ...partial };\n    emit();\n  }\n\n  // A snapshot of the agent's messages for the current turn *without* any\n  // assistant reply. `agent.messages` is mutated in place, so we deep-ish copy.\n  // Restoring to this drops a partial/stopped/failed reply so the server never\n  // sees it in later requests.\n  let baseMessages: any[] = [];\n\n  function restoreBase(): void {\n    try {\n      agent.setMessages(baseMessages.map((m) => ({ ...m })));\n    } catch {\n      /* agent may not expose setMessages in every version; best effort */\n    }\n  }\n\n  agent.subscribe({\n    onTextMessageStartEvent({ event }: any) {\n      setState({ draft: { id: event.messageId, text: \"\" } });\n    },\n    onTextMessageContentEvent(params: any) {\n      const { event } = params;\n      // textMessageBuffer here excludes the current delta.\n      const buf = params.textMessageBuffer;\n      const text =\n        buf != null ? buf + event.delta : (state.draft?.text ?? \"\") + event.delta;\n      setState({ draft: { id: event.messageId, text } });\n    },\n    onTextMessageEndEvent(params: any) {\n      const { event } = params;\n      // Here textMessageBuffer is the full text.\n      const text = params.textMessageBuffer ?? state.draft?.text ?? \"\";\n      setState({\n        messages: [\n          ...state.messages,\n          { id: event.messageId, role: \"assistant\", text },\n        ],\n        draft: null,\n      });\n    },\n    onToolCallStartEvent({ event }: any) {\n      setState({\n        tools: {\n          ...state.tools,\n          [event.toolCallId]: {\n            name: event.toolCallName,\n            status: \"running\",\n          },\n        },\n      });\n    },\n    onToolCallResultEvent({ event }: any) {\n      const existing = state.tools[event.toolCallId];\n      // A tool is \"done\" only once its result arrives.\n      setState({\n        tools: {\n          ...state.tools,\n          [event.toolCallId]: {\n            name: existing?.name ?? event.toolCallName ?? \"\",\n            status: \"done\",\n          },\n        },\n      });\n    },\n    onRunFinishedEvent() {\n      if (state.status === \"running\") setState({ status: \"idle\" });\n    },\n    onRunErrorEvent({ event }: any) {\n      // Abort surfaces here with code \"abort\"; anything else is a real error.\n      restoreBase();\n      setState({\n        status: event?.code === \"abort\" ? \"stopped\" : \"error\",\n        draft: null,\n      });\n    },\n    onRunFailed() {\n      restoreBase();\n      setState({ status: \"error\", draft: null });\n    },\n  } as any);\n\n  async function run(): Promise<void> {\n    setState({ status: \"running\", draft: null });\n    try {\n      // Resolves on normal finish and after abortRun(); rejects on HTTP/network\n      // error (onRunFailed also fires in that case).\n      await agent.runAgent();\n    } catch {\n      // If an error handler hasn't already moved us out of \"running\", do it now.\n      if (state.status === \"running\") {\n        restoreBase();\n        setState({ status: \"error\", draft: null });\n      }\n    }\n  }\n\n  return {\n    getState() {\n      return state;\n    },\n    subscribe(listener) {\n      listeners.add(listener);\n      return () => {\n        listeners.delete(listener);\n      };\n    },\n    async send(text) {\n      if (state.status === \"running\") return;\n      const id = newId();\n      agent.addMessage({ id, role: \"user\", content: text } as any);\n      // Clean turn (user message, no assistant reply) to restore to on stop/fail.\n      baseMessages = agent.messages.map((m: any) => ({ ...m }));\n      setState({\n        messages: [...state.messages, { id, role: \"user\", text }],\n        draft: null,\n        tools: {},\n      });\n      await run();\n    },\n    stop() {\n      // Cancel: discard the unfinished reply and make sure the server won't see\n      // it in later requests.\n      try {\n        agent.abortRun();\n      } catch {\n        /* ignore */\n      }\n      restoreBase();\n      setState({ status: \"stopped\", draft: null });\n    },\n    async retry() {\n      if (state.status === \"running\") return;\n      // Re-run the same turn without re-adding the user message (on screen or in\n      // the request); drop any partial/failed reply first.\n      restoreBase();\n      setState({ draft: null, tools: {} });\n      await run();\n    },\n  };\n}\n",
+ "score": 1.0,
+ "house": null,
+ "skill_sha": "3e2ea6485608"
+}

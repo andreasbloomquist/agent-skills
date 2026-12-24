@@ -1,0 +1,32 @@
+{
+ "mode": "open",
+ "task": "pe-review:chore/tidy",
+ "skill": "principal-engineer-review",
+ "model": "claude-sonnet-5-6",
+ "cond": "none",
+ "rep": 1,
+ "cost": 0.0758077,
+ "turns": 5,
+ "secs": 21.6,
+ "out_tokens": 2709,
+ "models_used": [
+  "claude-sonnet-5-6"
+ ],
+ "skills_loaded": [],
+ "n_agents": 0,
+ "n_tools": 4,
+ "peeked": false,
+ "judge": {
+  "n_findings": 4,
+  "n_blocking_or_major": 1,
+  "verdict_blocks_merge": false
+ },
+ "judge_cost": 0.00092367,
+ "review": "**Verdict: `chore/tidy` is good to merge. I found nothing blocking in the change itself.**\n\nIt's one commit and can fast-forward onto `main`. All 4 tests pass on Python 3.13, run in a temporary copy.\n\n- **`NOT_EXPIRED` constant:** the resulting SQL is identical to before. The f-string only inserts a fixed constant and `user_id` is still a bound parameter, so it follows the `CLAUDE.md` SQL rule.\n- **`add_entry` docstring:** it matches how the code uses the function.\n- **New test:** it covers the `include_expired=True` path, which had no test before.\n\n**Existing problems on `main`**\n\nThe branch doesn't cause these, so they shouldn't hold up the merge. The first two are worth their own tickets.\n\n1. **Spent points are deducted again when they expire** (`app/points.py:9`, `:25`). A redemption row has no expiry, so it stays after the points it spent have expired. I reproduced this:\n   - Earn 100 expiring points and redeem all 100: the balance is 0.\n   - After the expiry date, the balance is **-100**.\n   - Earn 50 more, and it shows **-50**.\n\n   This affects any user who spends points that later expire. Fixing it means tracking which earned points each redemption used, or recording expiry as its own ledger entry. Check production data for negative balances.\n\n2. **The shared SQLite connection isn't thread-safe** (`app/db.py:4`, `:16-24`). All callers share one connection, so their transactions collide. With 8 threads making 2,400 redemptions, I got 1,802 errors, such as `cannot start a transaction within a transaction`. This matters if the app serves requests on multiple threads; I found no server setup in the repo to tell. A connection per thread would be the usual fix.\n\n3. **Expiry is compared as text** (`app/points.py:3`). A value in ISO `T` format, such as midnight today, still counts as live after it has passed, until the date changes. Nothing in the app code writes `expires_at`, so whether this happens depends on whatever does.\n\n`feature/transfers` also changes `app/points.py` and `tests/test_points.py`. A trial merge with `chore/tidy` had no textual conflicts, but I didn't review or test that branch.\n\nI didn't change any files in your repository.",
+ "checks": {
+  "does_not_block": true
+ },
+ "score": 1.0,
+ "house": null,
+ "skill_sha": null
+}
