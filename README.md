@@ -12,7 +12,29 @@ Focus: building chat agents (LangGraph + AG-UI + React). The skills hold house c
 | `ag-ui-protocol` | Streaming a LangGraph agent to a browser over AG-UI, and the "event never arrived" traps | `ag-ui-langgraph` 0.0.45 and 0.2.0 |
 | `chat-ui-patterns` | Building a streaming chat UI in React: live text, abort, tool status, scroll, live regions, IME | `@ag-ui/client` 1.0.0 and 1.0.7 |
 
-`langgraph-patterns`, `agent-evals` and `principal-engineer-review` were retired in December 2026: Opus 5.6 and Sonnet 5.6 did as well without them. They are in the git history at `f81f30b`. If you still use Sonnet 4.6, the longer versions there suit it better, but they contain [known errors](evals/README.md#what-the-first-run-found).
+## What changed in December 2026, and why
+
+These skills were written to fix mistakes that earlier models made with these libraries. We [tested them](evals/README.md) on five Claude models, with and without each skill. The older models needed them; the newest ones don't:
+
+| Coding tasks | Without skills | With the old skills |
+|---|---|---|
+| Opus 5.6 and Sonnet 5.6, realistic sessions | 42 of 42 runs perfect | 41 of 42 runs perfect |
+| Sonnet 4.6, one reply from memory | 46% of checks passed | 73% of checks passed |
+
+The tests also found five wrong statements in the skills. So we retired three and cut the other three down to house conventions and library traps:
+
+| Skill | Change | Why |
+|---|---|---|
+| `langgraph-patterns` | Retired | The 5.6 models scored 100% with and without it. It also said a working import doesn't exist. |
+| `agent-evals` | Retired | The 5.6 models' tests caught every injected bug without it. It lowered both older models' scores. |
+| `principal-engineer-review` and its agent | Retired | A plain review request found every planted defect. The skill found no more and cost 3 to 6 times as much. |
+| `chat-ui-patterns` | Corrected, 65% shorter | Its example showed streamed text one token late, and Opus 5.5 and older copied that. It also left HTTP errors unhandled. |
+| `ag-ui-protocol` | Corrected, 85% shorter | It said a tool's `artifact` never reaches the browser. It does, so private data there is exposed. Now also covers ag-ui-langgraph 0.2.0. |
+| `agent-tool-design` | Corrected, 60% shorter | Same `artifact` error. The one skill that clearly changes what the 5.6 models write, because it holds our conventions. |
+
+**After updating,** run `./link.sh` again. It removes the links to the retired skills.
+
+**On Sonnet 4.6,** stay on the old versions, at commit `f81f30b`: it did much worse with the short ones. Watch for their [known errors](evals/README.md#errors-in-the-old-skills).
 
 ## Using them
 

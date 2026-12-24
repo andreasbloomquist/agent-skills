@@ -44,17 +44,41 @@ python3 report.py
 
 Finished runs are kept in `results/runs` and skipped next time; delete a file to repeat it. To test a changed skill, use `--conds revised --skills-root <dir>`. `run.py regrade` applies a changed grader to stored submissions without calling a model.
 
-## What the first run found
+## Results, December 2026
 
-December 2026, on the skills as they were at `f81f30b`; the numbers are in `results/`. The 5.6 models gained no accuracy from the skills, so three were retired and three were cut to conventions. In `results/`, `skill` is the old text and `revised` is the text now in `skills/`. Five statements in the old skills were wrong:
+432 task runs on five models, about $164 at API list prices, on the skills as they were at `f81f30b`. [The main README](../README.md#what-changed-in-december-2026-and-why) says what we changed as a result. For the charts and full tables, open `results/report.html`; the numbers are in `results/summary.json`.
 
-- `textMessageBuffer` does not include the current delta.
-- `runAgent()` rejects on an HTTP error.
+Share of checks passed from memory (`closed`), averaged over seven coding tasks:
+
+| Model | No skill | Old skill |
+|---|---|---|
+| Opus 5.6 | 99% | 100% |
+| Sonnet 5.6 | 100% | 100% |
+| Opus 5.5 | 99% | 99% |
+| Opus 4.8 | 88% | 86% |
+| Sonnet 4.6 | 46% | 73% |
+
+- **Realistic sessions (`open`):** Opus 5.6 and Sonnet 5.6 had 42 of 42 perfect runs without skills and 41 of 42 with them.
+- **Shorter skills (`revised`):** they match or beat the old ones on every model except Sonnet 4.6, which relied on the long worked examples.
+- **Triggering:** the old descriptions fired on 72 of 72 relevant prompts and on none of 36 near misses. The new ones got 24 of 24 right.
+
+### Errors in the old skills
+
+- `textMessageBuffer` does not include the current delta, so rendering it alone lags by one token.
+- `runAgent()` rejects on an HTTP error, so it must be caught.
 - `ToolMessage.artifact` does reach the browser.
 - `MemorySaver` exists, as an alias of `InMemorySaver`.
 - `create_agent` sets the recursion limit to 9,999, not 25.
 
-To rerun a retired skill, check out `f81f30b` elsewhere and pass its `skills` directory as `--skills-root` with `--conds revised`. Tasks for retired skills still run with `--conds none`, which is useful for new models.
+### Limits
+
+- The 5.6 models score near 100% without help, so these tasks can't rule out a benefit on much larger jobs.
+- There are three runs per cell, and two for most reviews. Treat small differences as noise.
+- Everything ran in Claude Code at medium effort. Codex was not tested.
+
+### Rerunning the old skills
+
+In `results/`, `skill` is the old text and `revised` is the text now in `skills/`, apart from one line about Safari input that was added during the run. To test a retired skill again, check out `f81f30b` elsewhere and pass its `skills` directory as `--skills-root` with `--conds revised`. Tasks for retired skills still run with `--conds none`, which is useful for new models.
 
 ## When to rerun
 
